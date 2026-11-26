@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="남성 아바타">
+  <!-- 기획서 13.1: 애니메이션용 id = eye-left, eye-right, mouth-closed, mouth-open, (선택) thinking-dots, brow-left, brow-right -->
+  <rect width="240" height="240" rx="28" fill="#DDEBFB"/>
+  <circle cx="202" cy="42" r="18" fill="#C6DCF7"/>
+  <circle cx="32" cy="198" r="24" fill="#C6DCF7"/>
+  <!-- 상체 -->
+  <path d="M36 240 C36 192 74 172 120 172 C166 172 204 192 204 240 Z" fill="#5B8DEF"/>
+  <path d="M98 172 L120 194 L142 172 L134 168 L120 182 L106 168 Z" fill="#FFFFFF"/>
+  <!-- 목 -->
+  <rect x="103" y="140" width="34" height="40" rx="12" fill="#E9B98F"/>
+  <!-- 귀·얼굴 -->
+  <circle cx="69" cy="116" r="10" fill="#F2C39C"/>
+  <circle cx="171" cy="116" r="10" fill="#F2C39C"/>
+  <ellipse cx="120" cy="112" rx="51" ry="56" fill="#F7D2AF"/>
+  <!-- 짧은 머리 -->
+  <path d="M66 106 C62 62 90 46 120 46 C152 46 180 62 174 106 C170 92 164 84 156 80 C140 86 112 86 92 78 C80 84 70 94 66 106 Z" fill="#2F2A28"/>
+  <!-- 눈썹(조금 굵게) -->
+  <path id="brow-left" d="M88 94 Q100 88 112 93" fill="none" stroke="#2F2A28" stroke-width="5" stroke-linecap="round"/>
+  <path id="brow-right" d="M128 93 Q140 88 152 94" fill="none" stroke="#2F2A28" stroke-width="5" stroke-linecap="round"/>
+  <!-- 눈 -->
+  <g id="eye-left">
+    <ellipse cx="100" cy="110" rx="6" ry="7" fill="#2E2624"/>
+    <circle cx="102.3" cy="107.2" r="2" fill="#FFFFFF"/>
+  </g>
+  <g id="eye-right">
+    <ellipse cx="140" cy="110" rx="6" ry="7" fill="#2E2624"/>
+    <circle cx="142.3" cy="107.2" r="2" fill="#FFFFFF"/>
+  </g>
+  <!-- 볼·코 -->
+  <circle cx="90" cy="133" r="7" fill="#EFA089" opacity="0.4"/>
+  <circle cx="150" cy="133" r="7" fill="#EFA089" opacity="0.4"/>
+  <path d="M120 117 Q115 127 121 130" fill="none" stroke="#D29A72" stroke-width="3" stroke-linecap="round"/>
+  <!-- 입 -->
+  <path id="mouth-closed" d="M106 141 Q120 150 134 141" fill="none" stroke="#A4504A" stroke-width="4" stroke-linecap="round"/>
+  <g id="mouth-open" display="none">
+    <path d="M105 139 Q120 159 135 139 Z" fill="#8E3D38"/>
+    <path d="M112 149 Q120 155 128 149 Q120 146 112 149 Z" fill="#E98A82"/>
+  </g>
+  <!-- 생각 중 점 3개(5단계 애니메이션용) -->
+  <g id="thinking-dots" display="none" fill="#4F7FD6">
+    <circle cx="188" cy="62" r="5"/>
+    <circle cx="202" cy="50" r="6"/>
+    <circle cx="218" cy="36" r="7"/>
+  </g>
+</svg>

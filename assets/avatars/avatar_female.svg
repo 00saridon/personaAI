@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="여성 아바타">
+  <!-- 기획서 13.1: 애니메이션용 id = eye-left, eye-right, mouth-closed, mouth-open, (선택) thinking-dots, brow-left, brow-right -->
+  <rect width="240" height="240" rx="28" fill="#FDE6E8"/>
+  <circle cx="204" cy="40" r="18" fill="#FBD3D7"/>
+  <circle cx="30" cy="200" r="24" fill="#FBD3D7"/>
+  <!-- 뒷머리(긴 머리) -->
+  <path d="M60 116 C56 60 90 42 120 42 C150 42 184 60 180 116 L186 196 C172 206 152 200 152 200 L152 140 L88 140 L88 200 C88 200 68 206 54 196 Z" fill="#6B4226"/>
+  <!-- 상체 -->
+  <path d="M38 240 C38 194 74 176 120 176 C166 176 202 194 202 240 Z" fill="#F28C8C"/>
+  <path d="M96 178 Q120 204 144 178" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>
+  <!-- 목 -->
+  <rect x="105" y="142" width="30" height="40" rx="12" fill="#EFC29C"/>
+  <!-- 귀·얼굴 -->
+  <circle cx="71" cy="118" r="9" fill="#F6CDA8"/>
+  <circle cx="169" cy="118" r="9" fill="#F6CDA8"/>
+  <ellipse cx="120" cy="112" rx="49" ry="56" fill="#FAD9BA"/>
+  <!-- 앞머리 -->
+  <path d="M68 112 C64 66 94 50 120 50 C148 50 176 66 172 112 C168 92 158 78 140 70 C130 84 108 94 84 96 C76 100 70 106 68 112 Z" fill="#6B4226"/>
+  <!-- 머리핀 -->
+  <rect x="148" y="70" width="18" height="7" rx="3.5" transform="rotate(28 157 73.5)" fill="#FFC857"/>
+  <!-- 눈썹 -->
+  <path id="brow-left" d="M90 95 Q100 90 110 95" fill="none" stroke="#5A3820" stroke-width="3" stroke-linecap="round"/>
+  <path id="brow-right" d="M130 95 Q140 90 150 95" fill="none" stroke="#5A3820" stroke-width="3" stroke-linecap="round"/>
+  <!-- 눈 -->
+  <g id="eye-left">
+    <ellipse cx="100" cy="111" rx="6.5" ry="8" fill="#3A2E2A"/>
+    <circle cx="102.5" cy="107.5" r="2.4" fill="#FFFFFF"/>
+    <path d="M92 104 L89 101" stroke="#3A2E2A" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <g id="eye-right">
+    <ellipse cx="140" cy="111" rx="6.5" ry="8" fill="#3A2E2A"/>
+    <circle cx="142.5" cy="107.5" r="2.4" fill="#FFFFFF"/>
+    <path d="M148 104 L151 101" stroke="#3A2E2A" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <!-- 볼·코 -->
+  <circle cx="89" cy="133" r="8.5" fill="#F49AA6" opacity="0.55"/>
+  <circle cx="151" cy="133" r="8.5" fill="#F49AA6" opacity="0.55"/>
+  <path d="M120 119 Q117 127 121 129" fill="none" stroke="#D9A27E" stroke-width="3" stroke-linecap="round"/>
+  <!-- 입 -->
+  <path id="mouth-closed" d="M108 141 Q120 151 132 141" fill="none" stroke="#C2475A" stroke-width="4" stroke-linecap="round"/>
+  <g id="mouth-open" display="none">
+    <path d="M107 139 Q120 160 133 139 Z" fill="#A83A4C"/>
+    <path d="M113 149 Q120 156 127 149 Q120 146 113 149 Z" fill="#F59AA8"/>
+  </g>
+  <!-- 생각 중 점 3개(5단계 애니메이션용) -->
+  <g id="thinking-dots" display="none" fill="#D9707D">
+    <circle cx="188" cy="62" r="5"/>
+    <circle cx="202" cy="50" r="6"/>
+    <circle cx="218" cy="36" r="7"/>
+  </g>
+</svg>

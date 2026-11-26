@@ -1,0 +1,39 @@
+[llm]
+provider = "ollama"              # 허용값: "ollama", "fake"(테스트 전용). 그 밖의 값은 시작 시 오류
+base_url = "http://localhost:11434"
+allow_remote_ollama = false      # true일 때만 localhost 외 주소 허용(같은 실습실 서버 등)
+model = "qwen3.5:4b"             # PC 사양이 부족하면 "qwen3.5:2b"로 변경
+small_model_hint = "qwen3.5:2b"  # 오류 안내 문구에만 사용, 자동 전환하지 않음
+think = false
+temperature = 0.7
+num_ctx = 8192
+request_timeout_sec = 120
+max_response_chars = 2000
+
+[chat]
+recent_messages = 12
+recent_chars_budget = 6000
+max_input_chars = 1000
+duplicate_window_sec = 3
+display_history = 50
+
+[memory]
+summarize_every_turns = 10
+max_chars = 1500
+summary_temperature = 0.2
+max_messages_per_summary = 40
+
+[storage]
+data_dir = "data"
+lock_timeout_sec = 5
+
+[auth]
+pbkdf2_iterations = 600000
+min_password_len = 8
+max_failed_attempts = 5
+lockout_sec = 60
+
+[avatar]
+assets_dir = "assets/avatars"
+max_upload_mb = 2
+max_size_px = 512

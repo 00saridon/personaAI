@@ -1,0 +1,13 @@
+# 기획서 12장: 외부 네트워크 호출은 Ollama 주소 하나뿐, 실습은 단일 PC 기준
+[server]
+address = "localhost"
+# 업로드 상한(MB). 아바타 검증(config.toml [avatar] max_upload_mb)보다 조금 크게 두어,
+# 3MB 같은 초과 파일은 앱이 한국어 안내로 거부하고 아주 큰 파일은 메모리에 올리기 전에 막는다.
+maxUploadSize = 5
+
+[browser]
+gatherUsageStats = false
+
+[client]
+# 오류 상세(경로·잠금 파일 이름)는 화면에 보이지 않고 터미널 로그에만 남는다(기획서 11장 공통).
+showErrorDetails = "none"
