@@ -22,7 +22,7 @@ from persona_bot.auth import USER_FIELDS
 from persona_bot.config import DEFAULT_CONFIG_PATH, ENV_CONFIG, load_config
 from persona_bot.memory import _META_RE, MemoryFormatError, parse_file
 from persona_bot.paths import USER_ID_RE
-from persona_bot.persona import PERSONA_FIELDS, PersonaError, from_row
+from persona_bot.persona import PERSONA_FIELDS, PersonaError, from_row, validate_anchor
 from persona_bot.storage import MESSAGE_FIELDS
 
 MEMORY_MAX_CHARS = 1500
@@ -89,8 +89,9 @@ def check_personas(data_dir: Path, user_ids: set[str], problems: list[str]) -> s
         print("- personas.csv 없음(2단계에서 생성)")
         return custom
     header, rows = read_rows(path, problems)
-    # 5단계에서 avatar_anchor 열이 추가될 수 있다(기획서 13.2).
-    expected = PERSONA_FIELDS + (["avatar_anchor"] if "avatar_anchor" in header else [])
+    # avatar_anchor는 5단계에 추가된 마지막 열이다. 4단계까지 만든 파일(열 없음)도 정상으로 본다(다음 저장 때 추가됨).
+    legacy = [f for f in PERSONA_FIELDS if f != "avatar_anchor"]
+    expected = PERSONA_FIELDS if "avatar_anchor" in header else legacy
     check_header(path, header, expected, problems)
     seen: set[str] = set()
     for r in rows:
@@ -100,6 +101,10 @@ def check_personas(data_dir: Path, user_ids: set[str], problems: list[str]) -> s
             from_row(rec)
         except PersonaError as exc:
             problems.append(f"personas.csv: {uid[:8]}… 값 오류 - {exc}")
+        try:
+            validate_anchor(rec.get("avatar_anchor", ""))
+        except PersonaError:
+            problems.append(f"personas.csv: {uid[:8]}… avatar_anchor 값 오류(앱은 기본 위치로 표시)")
         if uid not in user_ids:
             problems.append(f"personas.csv: users.csv에 없는 user_id {uid[:8]}…")
         if uid in seen:

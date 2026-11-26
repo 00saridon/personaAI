@@ -121,8 +121,64 @@ def scenario_double_click(data_dir: Path) -> tuple[bool, str]:
             f"3초 안 같은 내용 2번(다른 request_id) → {first}, {second}, 저장 user {users}")
 
 
+def scenario_second_request_while_streaming(data_dir: Path) -> tuple[bool, str]:
+    """스트리밍 중 같은 사용자의 두 번째 요청(다른 탭)은 busy로 거부되고 아무것도 저장하지 않는다."""
+    cfg = make_config(data_dir)
+    user_id = "d" * 32
+    svc = ChatService(cfg, Paths(data_dir), FakeLLM(responses=["천천히 흘러나오는 긴 답변이에요. " * 4], chunk_delay=0.02))
+    first_chunk = threading.Event()
+    result: dict[str, str] = {}
+
+    def streamer() -> None:
+        with svc.stream_reply(user_id, new_request_id(), "첫 번째 탭") as turn:
+            for _ in turn.chunks():
+                first_chunk.set()
+        result["first"] = turn.outcome.status
+
+    t = threading.Thread(target=streamer)
+    t.start()
+    first_chunk.wait(5)
+    result["second"] = svc.process(user_id, new_request_id(), "두 번째 탭").status
+    t.join()
+    rows = svc.history(user_id).rows
+    users = [r["content"] for r in rows if r["role"] == "user"]
+    assistants = [r["status"] for r in rows if r["role"] == "assistant"]
+    after = svc.process(user_id, new_request_id(), "끝난 뒤 다시").status  # 잠금이 풀렸는지
+    passed = (result == {"first": "ok", "second": "busy"} and users == ["첫 번째 탭"]
+              and assistants == ["ok"] and after == "ok")
+    return passed, (f"스트리밍 중 두 번째 요청 → 첫 요청 {result.get('first')}, 두 번째 {result.get('second')}, "
+                    f"저장 user {len(users)}·assistant {assistants}, 끝난 뒤 요청 {after}")
+
+
+def scenario_interrupted_stream(data_dir: Path) -> tuple[bool, str]:
+    """스트리밍 도중 화면 쪽에서 중단(새로고침 시 Streamlit이 던지는 BaseException 흉내) → partial 저장 + 잠금 해제."""
+    cfg = make_config(data_dir)
+    user_id = "e" * 32
+    llm = FakeLLM(responses=["중간에 끊길 답변입니다. 아직 더 남았어요."], chunk_size=4)
+    svc = ChatService(cfg, Paths(data_dir), llm)
+
+    class FakeStop(BaseException):
+        pass
+
+    try:
+        with svc.stream_reply(user_id, new_request_id(), "끊어 볼게") as turn:
+            for i, _ in enumerate(turn.chunks()):
+                if i == 2:
+                    raise FakeStop()
+    except FakeStop:
+        pass
+    rows = svc.history(user_id).rows
+    assistant = [r for r in rows if r["role"] == "assistant"]
+    after = svc.process(user_id, new_request_id(), "다시 보낼게").status
+    passed = (len(assistant) == 1 and assistant[0]["status"] == "partial"
+              and assistant[0]["content"] == "중간에 끊길 답변입니다" and after == "ok" and llm.closed_early == 1)
+    saved = f"{assistant[0]['status']} {assistant[0]['content']!r}" if assistant else "없음"
+    return passed, f"스트리밍 중단 → 저장 {saved}, 다음 요청 {after}"
+
+
 SCENARIOS = [scenario_same_username, scenario_many_usernames, scenario_parallel_append,
-             scenario_duplicate_requests, scenario_double_click]
+             scenario_duplicate_requests, scenario_double_click, scenario_second_request_while_streaming,
+             scenario_interrupted_stream]
 
 
 def main() -> int:

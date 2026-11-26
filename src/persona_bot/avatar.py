@@ -6,6 +6,9 @@
 - 업로드: 확장자 → 크기 → Pillow로 열기·검증 → 512px 이하로 축소 → 메타데이터 없는 PNG로 다시 저장.
   파일은 data/users/<user_id>/avatar.png 하나뿐이며, 업로드한 파일 이름은 경로에 쓰지 않는다.
 - 이 모듈의 HTML에는 사용자·모델 텍스트(챗봇 이름 등)를 넣지 않는다. 이름은 화면에서 st.text로 따로 표시한다.
+- 상태 애니메이션(5단계, 기획서 13.3): 래퍼에 state-idle / state-thinking / state-speaking / state-error 클래스를 붙이고
+  CSS @keyframes만으로 움직인다(JavaScript 없음). 업로드 이미지는 눈꺼풀·입 오버레이(13.2)를 얹거나,
+  오버레이를 끄면 이미지 전체의 호흡 애니메이션만 쓴다.
 """
 from __future__ import annotations
 
@@ -21,12 +24,14 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .config import AvatarConfig
 from .paths import Paths, validate_user_id
-from .persona import Persona, PersonaStore
+from .persona import Persona, PersonaError, PersonaStore, parse_anchor
 from .storage import StorageLockTimeout, atomic_write_bytes, locked
 
 log = logging.getLogger(__name__)
 
 REQUIRED_IDS = ("eye-left", "eye-right", "mouth-closed", "mouth-open")
+OPTIONAL_IDS = ("thinking-dots", "brow-left", "brow-right")  # 없으면 그 동작만 빠진다
+STATES = ("idle", "thinking", "speaking", "error")
 SVG_FILES = {"female": "avatar_female.svg", "male": "avatar_male.svg", "neutral": "avatar_neutral.svg"}
 FALLBACK_GENDER = "neutral"
 
@@ -67,13 +72,64 @@ FALLBACK_SVG = (
     "</svg>"
 )
 
+_BLINK = "0%,38.9%,41.1%,96.9%,99.1%,100%{transform:scaleY(1)}40%,98%{transform:scaleY(.1)}"
+_LID = "0%,38.9%,41.1%,96.9%,99.1%,100%{transform:scaleY(0)}40%,98%{transform:scaleY(1)}"
 AVATAR_CSS = (
-    ".pb-avatar{width:100%;max-width:260px;aspect-ratio:1/1;margin:0 auto 0.5rem auto;"
+    # 틀
+    ".pb-avatar{position:relative;width:100%;max-width:260px;aspect-ratio:1/1;margin:0 auto 0.5rem auto;"
     "border-radius:24px;overflow:hidden;background:#F1F3F6;}"
     ".pb-avatar svg,.pb-avatar img{display:block;width:100%;height:100%;}"
     ".pb-avatar img{object-fit:cover;}"
-    # 4단계는 정지 상태: 열린 입과 생각 중 점은 숨긴다(교체한 SVG가 숨기지 않았어도 숨김).
+    # 기본 SVG: 움직이는 부분은 자기 영역의 가운데를 기준으로 변형한다.
+    ".pb-avatar #eye-left,.pb-avatar #eye-right,.pb-avatar #brow-left,.pb-avatar #brow-right"
+    "{transform-box:fill-box;transform-origin:center;transition:transform .25s ease;}"
+    # 열린 입·생각 중 점은 해당 상태에서만 보인다(교체한 SVG가 숨기지 않았어도 숨김).
     ".pb-avatar #mouth-open,.pb-avatar #thinking-dots{display:none;}"
+    # idle·speaking: 9초 주기에 두 번 깜빡임(간격 약 5.2초·3.8초). 오른쪽 눈은 0.08초 늦게(0.1 D-23).
+    ".pb-avatar.state-idle #eye-left,.pb-avatar.state-speaking #eye-left{animation:pb-blink 9s infinite;}"
+    ".pb-avatar.state-idle #eye-right,.pb-avatar.state-speaking #eye-right{animation:pb-blink 9s .08s infinite;}"
+    f"@keyframes pb-blink{{{_BLINK}}}"
+    # thinking: 시선 위로, 머리 옆 점 3개가 차례로 켜짐
+    ".pb-avatar.state-thinking #eye-left,.pb-avatar.state-thinking #eye-right{transform:translateY(-4px);}"
+    ".pb-avatar.state-thinking #thinking-dots{display:inline;}"
+    ".pb-avatar.state-thinking #thinking-dots>*{opacity:.15;animation:pb-dot 1.2s infinite;}"
+    ".pb-avatar.state-thinking #thinking-dots>*:nth-child(2){animation-delay:.2s;}"
+    ".pb-avatar.state-thinking #thinking-dots>*:nth-child(3){animation-delay:.4s;}"
+    "@keyframes pb-dot{0%,60%,100%{opacity:.15}30%{opacity:1}}"
+    # speaking: 열린 입/다문 입을 0.18초씩 번갈아 보임
+    ".pb-avatar.state-speaking #mouth-open{display:inline;animation:pb-open .36s steps(1,end) infinite;}"
+    ".pb-avatar.state-speaking #mouth-closed{animation:pb-closed .36s steps(1,end) infinite;}"
+    "@keyframes pb-open{0%{opacity:1}50%{opacity:0}100%{opacity:0}}"
+    "@keyframes pb-closed{0%{opacity:0}50%{opacity:1}100%{opacity:1}}"
+    # error: 입 다문 채 눈썹 안쪽을 내림
+    ".pb-avatar.state-error #brow-left{transform:translateY(4px) rotate(12deg);}"
+    ".pb-avatar.state-error #brow-right{transform:translateY(4px) rotate(-12deg);}"
+    ".pb-avatar.state-error svg,.pb-avatar.state-error img{filter:saturate(.7);}"
+    # 업로드 이미지 오버레이(13.2): 반투명 눈꺼풀 2개, 입, 생각 중 점
+    ".pb-raster .pb-lid{position:absolute;width:20%;height:9%;border-radius:50%;"
+    "background:rgba(45,30,28,.55);transform:scaleY(0);transform-origin:top center;}"
+    ".pb-raster .pb-lid-l{left:25%;}.pb-raster .pb-lid-r{left:55%;}"
+    ".pb-raster.state-idle .pb-lid,.pb-raster.state-speaking .pb-lid{animation:pb-lid 9s infinite;}"
+    ".pb-raster.state-idle .pb-lid-r,.pb-raster.state-speaking .pb-lid-r{animation-delay:.08s;}"
+    f"@keyframes pb-lid{{{_LID}}}"
+    ".pb-raster.state-error .pb-lid{transform:scaleY(.45);}"
+    ".pb-raster .pb-mouth{position:absolute;left:41%;width:18%;height:7%;border-radius:50%;"
+    "background:rgba(80,20,25,.6);opacity:0;}"
+    ".pb-raster.state-speaking .pb-mouth{animation:pb-open .36s steps(1,end) infinite;}"
+    ".pb-raster .pb-dots{position:absolute;right:6%;top:6%;display:none;gap:4px;}"
+    ".pb-raster.state-thinking .pb-dots{display:flex;}"
+    ".pb-raster .pb-dots i{display:block;width:10px;height:10px;border-radius:50%;background:#FFFFFF;"
+    "box-shadow:0 0 0 2px rgba(0,0,0,.25);opacity:.15;animation:pb-dot 1.2s infinite;}"
+    ".pb-raster .pb-dots i:nth-child(2){animation-delay:.2s;}.pb-raster .pb-dots i:nth-child(3){animation-delay:.4s;}"
+    # 위치 맞추기 미리보기: 오버레이를 멈춘 채 점선으로 보여 준다
+    ".pb-guide .pb-lid{transform:scaleY(1)!important;animation:none!important;outline:2px dashed rgba(255,255,255,.9);}"
+    ".pb-guide .pb-mouth{opacity:1!important;animation:none!important;outline:2px dashed rgba(255,255,255,.9);}"
+    # 오버레이를 끄면 이미지 전체의 가벼운 호흡만
+    ".pb-no-overlay img{transform-origin:center bottom;animation:pb-breathe 4s ease-in-out infinite;}"
+    "@keyframes pb-breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.025)}}"
+    # 움직임 줄이기 설정을 켠 사용자에게는 애니메이션을 멈춘다
+    "@media (prefers-reduced-motion:reduce){.pb-avatar *{animation:none!important;}"
+    ".pb-avatar.state-speaking #mouth-open{display:none;}}"
 )
 
 
@@ -88,6 +144,7 @@ class AvatarView:
     kind: str
     markup: str  # 정리된 SVG 또는 <img> 태그
     missing_ids: tuple[str, ...] = ()
+    anchor: tuple[int, int, bool] | None = None  # image일 때: (눈 높이 %, 입 높이 %, 오버레이 켜짐)
 
 
 # ── 기본 SVG ─────────────────────────────────────────────────────────
@@ -294,6 +351,14 @@ class AvatarService:
     def has_custom_file(self, user_id: str) -> bool:
         return self._store.read(user_id) is not None
 
+    def resolve_anchor(self, persona: Persona) -> tuple[int, int, bool]:
+        """페르소나의 오버레이 위치. 비어 있거나 잘못됐으면 config.toml 기본 위치·켜짐."""
+        try:
+            parsed = parse_anchor(persona.avatar_anchor)
+        except PersonaError:
+            parsed = None
+        return parsed or (self._cfg.overlay_eye_pct, self._cfg.overlay_mouth_pct, True)
+
     def view(self, user_id: str, persona: Persona, *, use_custom: bool | None = None) -> AvatarView:
         """표시할 아바타. avatar=custom인데 파일이 없으면 기본 SVG로 대신한다."""
         validate_user_id(user_id)
@@ -306,7 +371,7 @@ class AvatarService:
                 log.warning("아바타 잠금 대기 초과로 기본 아바타를 잠시 표시합니다 (user=%s…)", user_id[:6])
                 png = None
             if png is not None:
-                return AvatarView(kind="image", markup=image_tag(png))
+                return AvatarView(kind="image", markup=image_tag(png), anchor=self.resolve_anchor(persona))
             log.warning("업로드 아바타 파일이 없어 기본 아바타를 씁니다 (user=%s…)", user_id[:6])
         return load_default_svg(self._cfg.assets_dir, persona.gender_expression)
 
@@ -320,13 +385,39 @@ def image_tag(png: bytes) -> str:
     return f'<img src="data:image/png;base64,{encoded}" alt="챗봇 아바타">'
 
 
-def render_html(view: AvatarView, state: str = "idle") -> str:
-    """st.markdown(unsafe_allow_html=True)에 넣을 HTML. 마크다운으로 해석되지 않게 줄바꿈 없이 만든다."""
-    if state not in ("idle",):
+def _overlay_html(eye_pct: int, mouth_pct: int) -> str:
+    """업로드 이미지 위 오버레이. 위치는 검증된 정수(%)만 넣는다."""
+    lid_top = f"top:{max(0, int(eye_pct) - 4)}%"
+    mouth_top = f"top:{max(0, int(mouth_pct) - 3)}%"
+    return (
+        f'<span class="pb-lid pb-lid-l" style="{lid_top}"></span>'
+        f'<span class="pb-lid pb-lid-r" style="{lid_top}"></span>'
+        f'<span class="pb-mouth" style="{mouth_top}"></span>'
+        '<span class="pb-dots"><i></i><i></i><i></i></span>'
+    )
+
+
+def render_html(view: AvatarView, state: str = "idle", *, guide: bool = False) -> str:
+    """st.markdown(unsafe_allow_html=True)에 넣을 HTML. 마크다운으로 해석되지 않게 줄바꿈 없이 만든다.
+
+    state: idle / thinking / speaking / error.
+    guide=True면 업로드 이미지 오버레이를 멈춘 채 점선으로 보인다(설정 화면에서 위치 맞추기용).
+    """
+    if state not in STATES:
         raise ValueError(f"알 수 없는 아바타 상태: {state}")
+    classes = ["pb-avatar", f"state-{state}"]
+    inner = view.markup
+    if view.kind == "image":
+        classes.append("pb-raster")
+        if view.anchor is not None and view.anchor[2]:
+            inner += _overlay_html(view.anchor[0], view.anchor[1])
+            if guide:
+                classes.append("pb-guide")
+        else:
+            classes.append("pb-no-overlay")
     body = (
         f"<style>{AVATAR_CSS}</style>"
-        f'<div class="pb-avatar state-{state}" role="img" aria-label="챗봇 아바타">{view.markup}</div>'
+        f'<div class="{" ".join(classes)}" role="img" aria-label="챗봇 아바타">{inner}</div>'
     )
     return re.sub(r">\s+<", "><", body).replace("\n", " ")
 

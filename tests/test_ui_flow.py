@@ -49,6 +49,10 @@ def _signup(at: AppTest, username: str) -> None:
 
 
 def test_signup_chat_logout_relogin(app_config: Path) -> None:
+    # 중복 창 검사가 전체 실행 속도에 흔들리지 않게, 이 테스트에서만 창을 넉넉히 둔다(의도: 창 안의 같은 내용은 무시).
+    text = app_config.read_text(encoding="utf-8")
+    assert "duplicate_window_sec = 3" in text
+    app_config.write_text(text.replace("duplicate_window_sec = 3", "duplicate_window_sec = 600", 1), encoding="utf-8")
     at = _app()
     assert [t.label for t in at.tabs] == ["로그인", "회원가입"]
     _signup(at, "student01")

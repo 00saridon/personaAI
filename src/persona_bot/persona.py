@@ -7,6 +7,7 @@ import unicodedata
 from dataclasses import dataclass, replace
 from typing import Iterable, Mapping, Sequence
 
+from .config import ANCHOR_EYE_RANGE, ANCHOR_MOUTH_RANGE
 from .paths import Paths, validate_user_id
 from .storage import atomic_write_csv, locked, now_iso, read_csv
 
@@ -54,9 +55,14 @@ TRAIT_RULES = {
 NAME_MAX = 20
 PERSONALITY_MAX = 3
 PERSONALITY_SEP = "|"
+# avatar_anchor는 5단계에 추가된 열이다. 옛 파일에 이 열이 없으면 빈 값(기본 위치)으로 읽힌다.
 PERSONA_FIELDS = [
     "user_id", "bot_name", "gender_expression", "age_group", "personality", "speech_style", "avatar", "updated_at",
+    "avatar_anchor",
 ]
+ANCHOR_SEP = "|"
+ANCHOR_SWITCH = {"on": True, "off": False}
+_ANCHOR_NUM = re.compile(r"[0-9]{1,3}")
 _FORBIDDEN_NAME_CHARS = re.compile(r"[<>]")
 # 제어문자(Cc: 줄바꿈·NEL 포함), 서식 문자(Cf: 보이지 않는 문자), 줄·문단 구분자(Zl·Zp: U+2028·U+2029)
 _FORBIDDEN_CATEGORIES = {"Cc", "Cf", "Zl", "Zp"}
@@ -75,6 +81,7 @@ class Persona:
     speech_style: str
     avatar: str = "default"
     updated_at: str = ""
+    avatar_anchor: str = ""  # 업로드 이미지 오버레이 "눈%|입%|on/off". 빈 값이면 config.toml 기본 위치·켜짐
 
     @property
     def gender_ko(self) -> str:
@@ -135,6 +142,32 @@ def validate_personality(traits: Iterable[str]) -> tuple[str, ...]:
     return unique
 
 
+def format_anchor(eye_pct: int, mouth_pct: int, overlay: bool) -> str:
+    return ANCHOR_SEP.join((str(int(eye_pct)), str(int(mouth_pct)), "on" if overlay else "off"))
+
+
+def parse_anchor(raw: str) -> tuple[int, int, bool] | None:
+    """"38|68|on" → (38, 68, True). 빈 값이면 None(기본값 사용). 형식·범위가 틀리면 PersonaError."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    parts = raw.split(ANCHOR_SEP)
+    message = "아바타 오버레이 위치 값이 잘못되었어요."
+    # ASCII 숫자 1~3자리만 받는다(str.isdigit은 '²' 같은 문자도 참이라 int()에서 ValueError가 남).
+    if len(parts) != 3 or parts[2] not in ANCHOR_SWITCH or not all(_ANCHOR_NUM.fullmatch(p) for p in parts[:2]):
+        raise PersonaError(message)
+    eye, mouth = int(parts[0]), int(parts[1])
+    if not (ANCHOR_EYE_RANGE[0] <= eye <= ANCHOR_EYE_RANGE[1] and ANCHOR_MOUTH_RANGE[0] <= mouth <= ANCHOR_MOUTH_RANGE[1]):
+        raise PersonaError(message)
+    return eye, mouth, ANCHOR_SWITCH[parts[2]]
+
+
+def validate_anchor(raw: str) -> str:
+    """정규화한 anchor 문자열. 빈 값은 그대로 빈 값."""
+    parsed = parse_anchor(raw)
+    return "" if parsed is None else format_anchor(*parsed)
+
+
 def make_persona(
     bot_name: str,
     gender_expression: str,
@@ -142,6 +175,7 @@ def make_persona(
     personality: Sequence[str],
     speech_style: str,
     avatar: str = "default",
+    avatar_anchor: str = "",
 ) -> Persona:
     """화면 입력을 검증해 Persona를 만든다. 문제가 있으면 PersonaError."""
     if gender_expression not in GENDER_KO:
@@ -159,6 +193,7 @@ def make_persona(
         personality=validate_personality(personality),
         speech_style=speech_style,
         avatar=avatar,
+        avatar_anchor=validate_anchor(avatar_anchor),
     )
 
 
@@ -175,12 +210,22 @@ def to_row(user_id: str, persona: Persona) -> dict[str, str]:
         "speech_style": persona.speech_style,
         "avatar": persona.avatar,
         "updated_at": persona.updated_at,
+        "avatar_anchor": persona.avatar_anchor,
     }
 
 
 def from_row(row: Mapping[str, str]) -> Persona:
-    """CSV 행을 Persona로. 손으로 고친 파일 등으로 값이 잘못되면 PersonaError."""
+    """CSV 행을 Persona로. 손으로 고친 파일 등으로 값이 잘못되면 PersonaError.
+
+    avatar_anchor만 잘못된 경우에는 페르소나 전체를 버리지 않고 기본 위치(빈 값)로 읽는다.
+    """
     traits = [t for t in row.get("personality", "").split(PERSONALITY_SEP) if t]
+    anchor = row.get("avatar_anchor", "")
+    try:
+        anchor = validate_anchor(anchor)
+    except PersonaError:
+        log.warning("personas.csv의 avatar_anchor 값이 잘못되어 기본 위치를 씁니다.")
+        anchor = ""
     persona = make_persona(
         row.get("bot_name", ""),
         row.get("gender_expression", ""),
@@ -188,6 +233,7 @@ def from_row(row: Mapping[str, str]) -> Persona:
         traits,
         row.get("speech_style", ""),
         row.get("avatar", "") or "default",
+        anchor,
     )
     return replace(persona, updated_at=row.get("updated_at", ""))
 

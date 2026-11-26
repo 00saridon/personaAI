@@ -37,3 +37,5 @@ lockout_sec = 60
 assets_dir = "assets/avatars"
 max_upload_mb = 2
 max_size_px = 512
+overlay_eye_pct = 38             # 업로드 이미지 눈꺼풀 오버레이 기본 높이(%, 15~70)
+overlay_mouth_pct = 68           # 업로드 이미지 입 오버레이 기본 높이(%, 35~90)

@@ -74,6 +74,13 @@ class AvatarConfig:
     assets_dir: Path
     max_upload_mb: float
     max_size_px: int
+    overlay_eye_pct: int  # 업로드 이미지 오버레이 기본 위치(이미지 높이 %, 기획서 13.2)
+    overlay_mouth_pct: int
+
+
+# 업로드 이미지 오버레이 위치로 허용하는 범위(이미지 높이 %). 설정 화면 슬라이더 범위와 같다.
+ANCHOR_EYE_RANGE = (15, 70)
+ANCHOR_MOUTH_RANGE = (35, 90)
 
 
 @dataclass(frozen=True)
@@ -216,9 +223,17 @@ def parse_config(raw: Mapping[str, Any], base_dir: Path, env: Mapping[str, str])
         assets_dir=_resolve_path(_get(s, "avatar", "assets_dir", str), base_dir),
         max_upload_mb=float(_get(s, "avatar", "max_upload_mb", (int, float))),
         max_size_px=_get(s, "avatar", "max_size_px", int),
+        overlay_eye_pct=_get(s, "avatar", "overlay_eye_pct", int),
+        overlay_mouth_pct=_get(s, "avatar", "overlay_mouth_pct", int),
     )
     _positive(avatar.max_upload_mb, "avatar", "max_upload_mb")
     _positive(avatar.max_size_px, "avatar", "max_size_px")
+    for key, value, (low, high) in (
+        ("overlay_eye_pct", avatar.overlay_eye_pct, ANCHOR_EYE_RANGE),
+        ("overlay_mouth_pct", avatar.overlay_mouth_pct, ANCHOR_MOUTH_RANGE),
+    ):
+        if not low <= value <= high:
+            raise ConfigError(f"[avatar] {key} 값은 {low}~{high} 사이여야 합니다: {value!r}")
 
     return AppConfig(llm=llm, chat=chat, memory=memory, storage=storage, auth=auth, avatar=avatar)
 

@@ -9,6 +9,7 @@ from dataclasses import replace
 import streamlit as st
 
 from ..avatar import ALLOWED_EXTENSIONS, AvatarError, render_html, upload_error_message
+from ..config import ANCHOR_EYE_RANGE, ANCHOR_MOUTH_RANGE
 from ..persona import (
     AGE_KO,
     DEFAULT_PERSONA,
@@ -20,6 +21,7 @@ from ..persona import (
     Persona,
     PersonaError,
     example_sentence,
+    format_anchor,
     make_persona,
 )
 from ..storage import StorageLockTimeout
@@ -89,7 +91,7 @@ def render(ctx: AppContext) -> None:
         f"성격 (최대 {PERSONALITY_MAX}개)", PERSONALITY_OPTIONS, key="pf_traits", max_selections=PERSONALITY_MAX,
     )
     st.radio("말투", list(SPEECH_KO), format_func=SPEECH_KO.__getitem__, key="pf_speech", horizontal=True)
-    _render_avatar_section(ctx, user_id, current)
+    anchor = _render_avatar_section(ctx, user_id, current)
 
     error: str | None = None
     preview: Persona | None = None
@@ -101,6 +103,7 @@ def render(ctx: AppContext) -> None:
             st.session_state["pf_traits"],
             st.session_state["pf_speech"],
             avatar=current.avatar if current else st.session_state["pf_avatar"],
+            avatar_anchor=anchor,
         )
     except PersonaError as exc:
         error = str(exc)
@@ -139,21 +142,40 @@ def _set_avatar_flash(level: str, text: str) -> None:
     st.session_state["pf_avatar_flash"] = (level, text)
 
 
-def _render_avatar_section(ctx: AppContext, user_id: str, current: Persona | None) -> None:
-    """아바타 미리보기(지금 고른 성별 표현 기준)와 업로드·되돌리기 (기획서 4.2, 13.1, 13.2)."""
+def _form_anchor(use_custom: bool, current: Persona | None) -> str:
+    """저장할 오버레이 위치. 업로드 이미지를 쓸 때만 슬라이더 값을 쓰고, 아니면 저장된 값을 그대로 둔다."""
+    if not use_custom:
+        return current.avatar_anchor if current else ""
+    return format_anchor(st.session_state["pf_eye"], st.session_state["pf_mouth"], st.session_state["pf_overlay"])
+
+
+def _render_avatar_section(ctx: AppContext, user_id: str, current: Persona | None) -> str:
+    """아바타 미리보기(지금 고른 성별 표현 기준)와 업로드·되돌리기·오버레이 위치 (기획서 4.2, 13.1, 13.2).
+
+    반환: 저장할 avatar_anchor 값.
+    """
     svc = ctx.avatar_service()
     use_custom = (current.avatar if current else st.session_state["pf_avatar"]) == "custom"
-    preview_persona = replace(DEFAULT_PERSONA, gender_expression=st.session_state["pf_gender"])
+    eye, mouth, overlay = svc.resolve_anchor(current or DEFAULT_PERSONA)
+    # 오버레이를 끄면 슬라이더가 그려지지 않아 위젯 값이 지워지므로, 저장 전 값은 pf_*_keep에 따로 보관한다.
+    st.session_state.setdefault("pf_eye", st.session_state.get("pf_eye_keep", eye))
+    st.session_state.setdefault("pf_mouth", st.session_state.get("pf_mouth_keep", mouth))
+    st.session_state.setdefault("pf_overlay", overlay)
+    anchor = _form_anchor(use_custom, current)
+    preview_persona = replace(
+        DEFAULT_PERSONA, gender_expression=st.session_state["pf_gender"], avatar_anchor=anchor if use_custom else ""
+    )
     view = svc.view(user_id, preview_persona, use_custom=use_custom)
 
     st.markdown("**아바타**")
     preview_col, control_col = st.columns([1, 2])
     with preview_col:
         # 아바타 HTML에는 사용자 텍스트가 없다(기획서 12장: unsafe_allow_html은 아바타 SVG·CSS에만).
-        st.markdown(render_html(view, "idle"), unsafe_allow_html=True)
+        st.markdown(render_html(view, "idle", guide=view.kind == "image"), unsafe_allow_html=True)
     with control_col:
         if view.kind == "image":
             st.caption("올린 이미지를 쓰고 있어요.")
+            _render_overlay_controls()
         else:
             st.caption("성별 표현에 맞는 기본 아바타예요. 내 이미지를 올려 바꿀 수 있어요.")
         mb = f"{ctx.cfg.avatar.max_upload_mb:g}"
@@ -169,6 +191,18 @@ def _render_avatar_section(ctx: AppContext, user_id: str, current: Persona | Non
         flash = st.session_state.pop("pf_avatar_flash", None)
         if flash:
             getattr(st, flash[0])(flash[1])
+    return anchor
+
+
+def _render_overlay_controls() -> None:
+    """업로드 이미지 위 눈꺼풀·입 오버레이 켜기와 위치(기획서 13.2). 저장을 눌러야 반영된다."""
+    st.toggle("눈 깜빡임·입 움직임 오버레이", key="pf_overlay", help="끄면 이미지 전체가 천천히 숨 쉬듯 움직여요.")
+    if st.session_state["pf_overlay"]:
+        st.slider("눈 높이(%)", ANCHOR_EYE_RANGE[0], ANCHOR_EYE_RANGE[1], key="pf_eye")
+        st.slider("입 높이(%)", ANCHOR_MOUTH_RANGE[0], ANCHOR_MOUTH_RANGE[1], key="pf_mouth")
+        st.session_state["pf_eye_keep"] = st.session_state["pf_eye"]
+        st.session_state["pf_mouth_keep"] = st.session_state["pf_mouth"]
+        st.caption("미리보기의 점선을 이미지 속 눈과 입에 맞춰 주세요. 저장을 눌러야 반영돼요.")
 
 
 def _apply_upload(ctx: AppContext, user_id: str, uploaded) -> None:  # type: ignore[no-untyped-def]
