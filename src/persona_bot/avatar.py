@@ -320,6 +320,24 @@ class AvatarStore:
         with self._lock(user_id):
             path.unlink(missing_ok=True)
 
+    def restore_if_unchanged(self, user_id: str, *, expected: bytes, previous: bytes | None) -> None:
+        """avatar.png가 아직 expected(방금 쓴 파일)일 때만 previous로 되돌린다(None이면 지움). 한 잠금 안에서.
+
+        그사이 다른 탭이 새 이미지를 올렸으면 그 이미지를 옛 이미지로 덮지 않는다.
+        """
+        path = self._paths.avatar_png(user_id)
+        with self._lock(user_id):
+            try:
+                current = path.read_bytes()
+            except FileNotFoundError:
+                return
+            if current != expected:
+                return
+            if previous is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_write_bytes(path, previous)
+
     def read(self, user_id: str) -> bytes | None:
         path = self._paths.avatar_png(user_id)
         with self._lock(user_id):
@@ -340,8 +358,18 @@ class AvatarService:
     def upload(self, user_id: str, filename: str, data: bytes) -> bool:
         """검증 → avatar.png 저장 → personas.csv avatar=custom. 페르소나가 아직 없으면 False(저장 때 반영)."""
         png = validate_upload(filename, data, self._cfg)
+        previous = self._store.read(user_id)
         self._store.save(user_id, png)
-        return self._personas.set_avatar(user_id, "custom")
+        try:
+            return self._personas.set_avatar(user_id, "custom")
+        except Exception:
+            # personas.csv에 반영하지 못했으면 파일도 이전 상태로 되돌린다('default'인데 avatar.png만 남지 않게).
+            # 되돌리기가 실패해도 원래 오류를 보여 준다.
+            try:
+                self._store.restore_if_unchanged(user_id, expected=png, previous=previous)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("아바타 되돌리기 실패 (user=%s…): %s", user_id[:6], type(exc).__name__)
+            raise
 
     def reset(self, user_id: str) -> None:
         """기본 아바타로 되돌린다. 표시 기준(avatar 열)을 먼저 바꾸고 파일을 지운다."""

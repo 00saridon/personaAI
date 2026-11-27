@@ -25,7 +25,7 @@ from persona_bot.paths import USER_ID_RE
 from persona_bot.persona import PERSONA_FIELDS, PersonaError, from_row, validate_anchor
 from persona_bot.storage import MESSAGE_FIELDS
 
-MEMORY_MAX_CHARS = 1500
+MEMORY_MAX_CHARS = 1500  # config.toml을 읽지 못할 때만 쓰는 기본값. main()에서 [memory] max_chars로 바꾼다
 HASH_RE = re.compile(r"^pbkdf2_sha256\$\d+\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$")
 
 
@@ -136,20 +136,21 @@ def check_avatar(user_dir: Path, is_custom: bool, max_px: int, problems: list[st
         problems.append(f"{path}: 형식 {fmt}, 크기 {size[0]}x{size[1]} (기대: PNG, 한 변 {max_px}px 이하)")
 
 
-def check_memory(path: Path, problems: list[str]) -> None:
-    """앱과 같은 파서로 검사한다: 메타 주석, '# 기억', 고정 제목 4개, '- ' 불릿, 1,500자 이하."""
+def check_memory(path: Path, problems: list[str], max_chars: int | None = None) -> None:
+    """앱과 같은 파서로 검사한다: 메타 주석, '# 기억', 고정 제목 4개, '- ' 불릿, config의 max_chars 이하."""
     text = path.read_text(encoding="utf-8")
     first = text.partition("\n")[0].strip()
     if not _META_RE.match(first):
         problems.append(f"{path}: 첫 줄 메타 주석 없음 또는 형식 오류")
     try:
-        parse_file(text, MEMORY_MAX_CHARS)
+        parse_file(text, max_chars or MEMORY_MAX_CHARS)
     except MemoryFormatError as exc:
         problems.append(f"{path}: {exc}")
 
 
 def check_user_dirs(
-    data_dir: Path, user_ids: set[str], custom_ids: set[str], max_px: int, problems: list[str]
+    data_dir: Path, user_ids: set[str], custom_ids: set[str], max_px: int, problems: list[str],
+    mem_chars: int | None = None,
 ) -> None:
     root = data_dir / "users"
     if not root.exists():
@@ -183,7 +184,7 @@ def check_user_dirs(
             total_msgs += len(rows)
         mem = d / "memory.md"
         if mem.exists():
-            check_memory(mem, problems)
+            check_memory(mem, problems, mem_chars)
         check_avatar(d, d.name in custom_ids, max_px, problems)
     print(f"- 사용자 폴더 {len(dirs)}개, 메시지 {total_msgs}행")
 
@@ -200,8 +201,8 @@ def main() -> int:
     problems: list[str] = []
     user_ids = check_users(data_dir, problems)
     custom_ids = check_personas(data_dir, user_ids, problems)
-    max_px = load_config(os.environ.get(ENV_CONFIG) or DEFAULT_CONFIG_PATH).avatar.max_size_px
-    check_user_dirs(data_dir, user_ids, custom_ids, max_px, problems)
+    app_cfg = load_config(os.environ.get(ENV_CONFIG) or DEFAULT_CONFIG_PATH)
+    check_user_dirs(data_dir, user_ids, custom_ids, app_cfg.avatar.max_size_px, problems, app_cfg.memory.max_chars)
     if problems:
         print(f"\n[문제 {len(problems)}건]")
         for p in problems:

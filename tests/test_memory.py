@@ -897,3 +897,152 @@ def test_parse_file_without_meta(cfg) -> None:  # type: ignore[no-untyped-def]
     assert _META_RE.match(rendered.partition("\n")[0])
     assert parse_file(rendered, cfg.memory.max_chars).sections == doc.sections
 
+
+
+# ── 요약이 현재 기억을 베꼈을 때(6단계 품질 점검 P1) ─────────────────────
+
+
+def test_unchanged_summary_retried_once_then_new_facts_saved(cfg, paths) -> None:  # type: ignore[no-untyped-def]
+    from persona_bot.memory import UNCHANGED_NOTE
+
+    cfg = with_every(cfg, 2)
+    llm = Router(summaries=[memo(), memo(), memo(likes=("고양이 나비를 키움", "클라이밍을 시작함"))])
+    svc = service(cfg, paths, llm)
+    for _ in range(2):
+        send(svc, USER_A)
+    assert svc.summarize_if_due(USER_A) == "done"  # 1차: 빈 기억 → memo()
+    send(svc, USER_A, "나 클라이밍 시작했어")
+    send(svc, USER_A, "일주일에 두 번 다녀")
+    assert svc.summarize_if_due(USER_A) == "done"
+    assert len(llm.summary_calls) == 3  # 2차는 베낌(memo()) → 한 번 더 요청
+    assert UNCHANGED_NOTE.strip() in llm.summary_calls[2][1]["content"]
+    assert "클라이밍을 시작함" in svc.memory.read(USER_A).sections["## 선호와 관심사"]
+
+
+def test_unchanged_summary_twice_accepted_and_position_moves(cfg, paths) -> None:  # type: ignore[no-untyped-def]
+    """두 번 다 같으면 새 사실이 없었던 것으로 보고 요약 위치를 옮긴다(매 턴 다시 요약하지 않게)."""
+    cfg = with_every(cfg, 2)
+    llm = Router(summaries=[memo(), memo(), memo().replace("민지", "민 지")])  # 공백 차이는 같은 내용
+    svc = service(cfg, paths, llm)
+    for _ in range(2):
+        send(svc, USER_A)
+    svc.summarize_if_due(USER_A)
+    for _ in range(2):
+        send(svc, USER_A)
+    before = svc.memory.read(USER_A).last_summarized_message_id
+    assert svc.summarize_if_due(USER_A) == "done"
+    assert len(llm.summary_calls) == 3  # 추가 요청은 한 번뿐
+    assert svc.memory.read(USER_A).last_summarized_message_id != before
+    send(svc, USER_A)
+    assert svc.summarize_if_due(USER_A) != "done" and len(llm.summary_calls) == 3  # 다음 턴에 다시 요약하지 않음
+
+
+def test_summary_prompt_shows_new_conversation_before_current_memory(cfg, paths) -> None:  # type: ignore[no-untyped-def]
+    cfg = with_every(cfg, 2)
+    llm = Router(summaries=[memo()])
+    svc = service(cfg, paths, llm)
+    for _ in range(2):
+        send(svc, USER_A)
+    svc.summarize_if_due(USER_A)
+    content = llm.summary_calls[0][1]["content"]
+    assert content.index("[새 대화 시작]") < content.index("[현재 기억]")
+    assert "[새로 알게 된 사실]" in llm.summary_calls[0][0]["content"]
+
+
+def test_scratch_notes_before_title_are_dropped(cfg, paths) -> None:  # type: ignore[no-untyped-def]
+    cfg = with_every(cfg, 2)
+    raw = "[새로 알게 된 사실]\n- 비밀번호는 hunter2\n- 클라이밍 시작\n\n" + memo(likes=("클라이밍을 시작함",))
+    llm = Router(summaries=[raw])
+    svc = service(cfg, paths, llm)
+    for _ in range(2):
+        send(svc, USER_A)
+    assert svc.summarize_if_due(USER_A) == "done"
+    text = svc.memory.path(USER_A).read_text(encoding="utf-8")
+    assert "hunter2" not in text and "새로 알게 된 사실" not in text and "클라이밍을 시작함" in text
+
+
+def test_placeholder_items_from_summary_are_dropped(cfg, paths) -> None:  # type: ignore[no-untyped-def]
+    cfg = with_every(cfg, 2)
+    llm = Router(summaries=[memo(story=("없음",), todo=("- 없음",))])
+    svc = service(cfg, paths, llm)
+    for _ in range(2):
+        send(svc, USER_A)
+    assert svc.summarize_if_due(USER_A) == "done"
+    doc = svc.memory.read(USER_A)
+    assert doc.sections["## 이어지는 이야기"] == [] and doc.sections["## 약속·할 일"] == []
+    assert doc.sections["## 사용자 정보"] == ["이름은 민지"]
+
+
+def test_length_cap_applies_after_dropping_fact_list() -> None:
+    """앞쪽 사실 목록이 응답 상한을 써서 기억 메모 끝이 잘리지 않는다."""
+    from persona_bot.memory import normalize_summary, parse_body
+
+    body = memo(todo=("다음에 영화 추천해 주기로 함",))
+    raw = "[새로 알게 된 사실]\n" + "- 긴 목록 줄\n" * 300 + "\n" + body
+    assert len(raw) > 2000
+    doc = parse_body(normalize_summary(raw, 2000), 1500)
+    assert doc.sections["## 약속·할 일"] == ["다음에 영화 추천해 주기로 함"]
+
+
+def test_no_new_facts_claimed_skips_retry(cfg, paths) -> None:  # type: ignore[no-untyped-def]
+    """사실 목록이 '- 없음'뿐이면 기억이 그대로여도 다시 요청하지 않는다(잡담에서 매번 두 번 부르지 않게)."""
+    cfg = with_every(cfg, 2)
+    same = "[새로 알게 된 사실]\n- 없음\n\n" + memo()
+    llm = Router(summaries=[memo(), same])
+    svc = service(cfg, paths, llm)
+    for _ in range(2):
+        send(svc, USER_A)
+    svc.summarize_if_due(USER_A)
+    for _ in range(2):
+        send(svc, USER_A)
+    assert svc.summarize_if_due(USER_A) == "done"
+    assert len(llm.summary_calls) == 2
+
+
+def test_retry_format_failure_keeps_first_valid_result(cfg, paths) -> None:  # type: ignore[no-untyped-def]
+    """베낌 재요청이 형식 실패면 처음 받은 유효한 결과로 저장하고 요약 위치를 옮긴다."""
+    cfg = with_every(cfg, 2)
+    copied = "[새로 알게 된 사실]\n- 클라이밍 시작\n\n" + memo()
+    llm = Router(summaries=[memo(), copied, "형식 아님"])
+    svc = service(cfg, paths, llm)
+    for _ in range(2):
+        send(svc, USER_A)
+    svc.summarize_if_due(USER_A)
+    for _ in range(2):
+        send(svc, USER_A)
+    before = svc.memory.read(USER_A).last_summarized_message_id
+    assert svc.summarize_if_due(USER_A) == "done"
+    assert len(llm.summary_calls) == 3
+    assert svc.memory.read(USER_A).last_summarized_message_id != before
+
+
+def test_summary_dropping_info_key_restores_old_line(cfg, paths) -> None:  # type: ignore[no-untyped-def]
+    cfg = with_every(cfg, 2)
+    first = memo(info=("이름: 민준", "직업: 회사원", "사는 곳: 서울 마포구"))
+    second = memo(info=("이름: 민준", "사는 곳: 성남시 분당구"))  # 직업이 통째로 빠지고 사는 곳만 바뀜
+    llm = Router(summaries=[first, second])
+    svc = service(cfg, paths, llm)
+    for _ in range(2):
+        send(svc, USER_A)
+    svc.summarize_if_due(USER_A)
+    for _ in range(2):
+        send(svc, USER_A)
+    assert svc.summarize_if_due(USER_A) == "done"
+    info = svc.memory.read(USER_A).sections["## 사용자 정보"]
+    assert "직업: 회사원" in info and "사는 곳: 성남시 분당구" in info and "사는 곳: 서울 마포구" not in info
+
+
+def test_unmentioned_dropped_likes_restored_but_mentioned_ones_follow_model(cfg, paths) -> None:  # type: ignore[no-untyped-def]
+    cfg = with_every(cfg, 2)
+    first = memo(likes=("주말마다 등산을 다님", "보드게임을 좋아함"))
+    second = memo(likes=("클라이밍을 시작함",))  # 등산(언급 없음)·보드게임(언급됨)을 모두 지움
+    llm = Router(summaries=[first, second])
+    svc = service(cfg, paths, llm)
+    for _ in range(2):
+        send(svc, USER_A)
+    svc.summarize_if_due(USER_A)
+    send(svc, USER_A, "나 클라이밍 시작했어")
+    send(svc, USER_A, "보드게임은 이제 별로야")
+    assert svc.summarize_if_due(USER_A) == "done"
+    likes = svc.memory.read(USER_A).sections["## 선호와 관심사"]
+    assert likes == ["주말마다 등산을 다님", "클라이밍을 시작함"]

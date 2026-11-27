@@ -5,6 +5,7 @@ import streamlit as st
 
 from ..llm import LLMError, user_facing_message
 from ..memory import MemoryFormatError
+from ..storage import StorageLockTimeout
 from . import persona_form
 from .context import AppContext, health_label, model_health
 from .markdown_safe import escape_markdown, neutralize_images
@@ -13,7 +14,7 @@ _CLEAR_RESULT = {
     "done": ("success", "대화 기록을 초기화했어요. 이전 기록은 백업 파일로 남아 있어요."),
     "empty": ("info", "지울 대화 기록이 없어요."),
     "busy": ("warning", "답변을 만드는 중이라 지금은 초기화할 수 없어요. 잠시 후 다시 시도해 주세요."),
-    "lock_timeout": ("warning", "저장이 잠시 지연되고 있어요. 다시 시도해 주세요."),
+    "lock_timeout": ("warning", StorageLockTimeout.user_message),
 }
 
 
@@ -22,7 +23,7 @@ EDIT_BASE_KEY = "mem_edit_base"  # 편집 칸을 열 때의 기억 updated_at
 _MEMORY_RESULT = {
     "conflict": "편집하는 동안 기억이 새로 정리됐어요. 바뀐 내용을 확인한 뒤 다시 편집해 주세요.",
     "busy": "답변을 만들거나 기억을 정리하는 중이에요. 잠시 후 다시 시도해 주세요.",
-    "lock_timeout": "저장이 잠시 지연되고 있어요. 다시 시도해 주세요.",
+    "lock_timeout": StorageLockTimeout.user_message,
 }
 
 

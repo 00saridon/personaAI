@@ -14,6 +14,8 @@ DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.toml"
 ALLOWED_PROVIDERS = ("ollama", "fake")
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 MIN_PBKDF2_ITERATIONS = 600_000
+# 저장된 해시를 검증할 때 받아들이는 최대 반복 수. 손으로 고친 users.csv가 로그인을 몇 분씩 붙잡지 않게 한다.
+MAX_PBKDF2_ITERATIONS = 6_000_000
 
 ENV_MODEL = "PERSONA_LLM_MODEL"
 ENV_BASE_URL = "PERSONA_LLM_BASE_URL"
@@ -211,8 +213,10 @@ def parse_config(raw: Mapping[str, Any], base_dir: Path, env: Mapping[str, str])
         max_failed_attempts=_get(s, "auth", "max_failed_attempts", int),
         lockout_sec=float(_get(s, "auth", "lockout_sec", (int, float))),
     )
-    if auth.pbkdf2_iterations < MIN_PBKDF2_ITERATIONS:
-        raise ConfigError(f"[auth] pbkdf2_iterations는 {MIN_PBKDF2_ITERATIONS:,} 이상이어야 합니다.")
+    if not MIN_PBKDF2_ITERATIONS <= auth.pbkdf2_iterations <= MAX_PBKDF2_ITERATIONS:
+        raise ConfigError(
+            f"[auth] pbkdf2_iterations는 {MIN_PBKDF2_ITERATIONS:,} 이상 {MAX_PBKDF2_ITERATIONS:,} 이하여야 합니다."
+        )
     if auth.min_password_len < 8:
         raise ConfigError("[auth] min_password_len은 8 이상이어야 합니다.")
     _positive(auth.max_failed_attempts, "auth", "max_failed_attempts")

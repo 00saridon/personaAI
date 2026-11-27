@@ -137,7 +137,15 @@ def _stream_pending(svc: ChatService, user_id: str, pending: dict, avatar: Avata
 
 def _process_pending(svc: ChatService, user_id: str, avatar: AvatarSlot) -> None:
     pending = st.session_state["pending"]
-    outcome = _stream_pending(svc, user_id, pending, avatar)
+    try:
+        outcome = _stream_pending(svc, user_id, pending, avatar)
+    except Exception:
+        # 저장소 오류 등으로 끝나면 pending을 지워 입력창이 잠긴 채 같은 실패를 되풀이하지 않게 한다.
+        # (Streamlit 중단·rerun은 BaseException이라 여기서 잡지 않는다. 그때는 다음 실행이 duplicate_request로 정리.)
+        st.session_state.pop("pending", None)
+        st.session_state["generating"] = False
+        st.session_state[AVATAR_STATE_KEY] = "error"
+        raise
     _apply_outcome(outcome, pending["text"])
     avatar.show("error" if outcome.status in FAILED_STATUSES else "idle")
     if outcome.summary_due:
@@ -170,7 +178,9 @@ def render(ctx: AppContext) -> None:
     with right:
         history = svc.history(user_id)
         # 화면 표시 직전 격리 확인(기획서 7장 5번)
-        assert history.path == ctx.paths.messages_csv(user_id), "세션 사용자와 읽은 파일이 다릅니다."
+        # assert는 python -O에서 사라지므로 항상 실행되는 검사로 둔다.
+        if history.path != ctx.paths.messages_csv(user_id):
+            raise RuntimeError("세션 사용자와 읽은 파일이 다릅니다.")
         if history.has_warning:
             st.warning("일부 기록을 읽지 못했어요. 백업 파일을 만들었어요.")
 

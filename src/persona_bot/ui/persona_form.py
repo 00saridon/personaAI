@@ -24,7 +24,7 @@ from ..persona import (
     format_anchor,
     make_persona,
 )
-from ..storage import StorageLockTimeout
+from ..storage import StorageError
 from .context import AppContext
 from .markdown_safe import escape_markdown
 
@@ -130,8 +130,8 @@ def render(ctx: AppContext) -> None:
         try:
             # 다른 창에서 아바타를 바꿨을 수 있으므로 기존 페르소나의 avatar 값은 잠금 안에서 다시 읽어 유지한다.
             store.save(user_id, preview, keep_avatar=not onboarding)
-        except StorageLockTimeout:
-            st.error("저장이 잠시 지연되고 있어요. 다시 시도해 주세요.")
+        except StorageError as exc:
+            st.error(exc.user_message)
             return
         _close_form()
         st.toast("페르소나를 저장했어요. 다음 답변부터 반영돼요.")
@@ -213,8 +213,8 @@ def _apply_upload(ctx: AppContext, user_id: str, uploaded) -> None:  # type: ign
     except AvatarError:
         _set_avatar_flash("error", upload_error_message(ctx.cfg.avatar))
         st.rerun()
-    except StorageLockTimeout:
-        _set_avatar_flash("error", "저장이 잠시 지연되고 있어요. 다시 시도해 주세요.")
+    except StorageError as exc:
+        _set_avatar_flash("error", exc.user_message)
         st.rerun()
     st.session_state["pf_avatar"] = "custom"
     st.session_state["pf_upload_n"] += 1  # 업로드 칸을 비운다
@@ -225,8 +225,8 @@ def _apply_upload(ctx: AppContext, user_id: str, uploaded) -> None:  # type: ign
 def _reset_avatar(ctx: AppContext, user_id: str) -> None:
     try:
         ctx.avatar_service().reset(user_id)
-    except StorageLockTimeout:
-        _set_avatar_flash("error", "저장이 잠시 지연되고 있어요. 다시 시도해 주세요.")
+    except StorageError as exc:
+        _set_avatar_flash("error", exc.user_message)
         st.rerun()
     st.session_state["pf_avatar"] = "default"
     _set_avatar_flash("success", "기본 아바타로 되돌렸어요.")

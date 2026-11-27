@@ -23,7 +23,7 @@ from .storage import CsvReadResult, LockBusy, MessageStore, StorageLockTimeout, 
 
 log = logging.getLogger(__name__)
 
-LOCK_TIMEOUT_MESSAGE = "저장이 잠시 지연되고 있어요. 다시 시도해 주세요."
+LOCK_TIMEOUT_MESSAGE = StorageLockTimeout.user_message  # 문구는 storage.py 한 곳에서 관리
 BUSY_MESSAGE = "다른 창에서 답변을 만드는 중이에요. 잠시 후 다시 보내 주세요."
 DUPLICATE_MESSAGE = "같은 메시지를 이미 보냈어요."
 RETRYABLE_KINDS = ("empty", "timeout", "other", "not_running", "resource")

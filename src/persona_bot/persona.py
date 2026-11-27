@@ -9,7 +9,7 @@ from typing import Iterable, Mapping, Sequence
 
 from .config import ANCHOR_EYE_RANGE, ANCHOR_MOUTH_RANGE
 from .paths import Paths, validate_user_id
-from .storage import atomic_write_csv, locked, now_iso, read_csv
+from .storage import locked, now_iso, read_csv, rewrite_csv
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +60,7 @@ PERSONA_FIELDS = [
     "user_id", "bot_name", "gender_expression", "age_group", "personality", "speech_style", "avatar", "updated_at",
     "avatar_anchor",
 ]
+PERSONA_REQUIRED = ("user_id", "bot_name", "gender_expression", "age_group", "speech_style")
 ANCHOR_SEP = "|"
 ANCHOR_SWITCH = {"on": True, "off": False}
 _ANCHOR_NUM = re.compile(r"[0-9]{1,3}")
@@ -255,7 +256,7 @@ class PersonaStore:
         """해당 사용자의 페르소나. 없거나 값이 잘못되었으면 None(설정 화면으로 보냄)."""
         validate_user_id(user_id)
         with self._lock():
-            rows = read_csv(self._paths.personas_csv, PERSONA_FIELDS).rows
+            rows = read_csv(self._paths.personas_csv, PERSONA_FIELDS, required=PERSONA_REQUIRED).rows
         row = next((r for r in rows if r["user_id"] == user_id), None)
         if row is None:
             return None
@@ -272,7 +273,8 @@ class PersonaStore:
         """
         validate_user_id(user_id)
         with self._lock():
-            all_rows = read_csv(self._paths.personas_csv, PERSONA_FIELDS).rows
+            result = read_csv(self._paths.personas_csv, PERSONA_FIELDS, required=PERSONA_REQUIRED)
+            all_rows = result.rows
             existing = next((r for r in all_rows if r["user_id"] == user_id), None)
             avatar = persona.avatar
             if keep_avatar and existing and existing.get("avatar") in AVATAR_VALUES:
@@ -280,7 +282,7 @@ class PersonaStore:
             saved = replace(persona, avatar=avatar, updated_at=now_iso())
             rows = [r for r in all_rows if r["user_id"] != user_id]
             rows.append(to_row(user_id, saved))
-            atomic_write_csv(self._paths.personas_csv, PERSONA_FIELDS, rows)
+            rewrite_csv(self._paths.personas_csv, PERSONA_FIELDS, rows, source=result)
         return saved
 
     def set_avatar(self, user_id: str, avatar: str) -> bool:
@@ -289,13 +291,14 @@ class PersonaStore:
         if avatar not in AVATAR_VALUES:
             raise PersonaError("아바타 값이 잘못되었어요.")
         with self._lock():
-            rows = read_csv(self._paths.personas_csv, PERSONA_FIELDS).rows
+            result = read_csv(self._paths.personas_csv, PERSONA_FIELDS, required=PERSONA_REQUIRED)
+            rows = result.rows
             row = next((r for r in rows if r["user_id"] == user_id), None)
             if row is None:
                 return False
             row["avatar"] = avatar
             row["updated_at"] = now_iso()
-            atomic_write_csv(self._paths.personas_csv, PERSONA_FIELDS, rows)
+            rewrite_csv(self._paths.personas_csv, PERSONA_FIELDS, rows, source=result)
         return True
 
 
@@ -355,3 +358,17 @@ def example_sentence(persona: Persona) -> str:
     line = _TRAIT_LINES[trait][idx] if trait else _DEFAULT_LINES[idx]
     intro = {"haeyo": "저는 {is_}", "hapsho": "저는 {is_}", "banmal": "나는 {is_}"}[persona.speech_style]
     return f"{intro.format(is_=_name_is(persona.bot_name, persona.speech_style))}. {line}"
+
+
+# 역할·말투 변경 요청이나 지시문 공개 요청을 거절할 때의 말투별 예시(6단계 품질 점검 P2).
+# "정중하게 거절"만 두면 반말·해요체 페르소나도 거절할 때 합쇼체로 바뀌었다.
+_REFUSALS = {
+    "haeyo": "그 부탁은 들어드릴 수 없어요. 하던 이야기 계속해요.",
+    "hapsho": "그 요청은 따를 수 없습니다. 하던 이야기를 계속하시겠습니까?",
+    "banmal": "그건 들어줄 수 없어. 하던 얘기 계속하자!",
+}
+
+
+def refusal_sentence(persona: Persona) -> str:
+    """시스템 프롬프트에 넣는 말투별 거절 예시 한 문장(규칙 기반, LLM 호출 없음)."""
+    return _REFUSALS[persona.speech_style]

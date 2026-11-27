@@ -1,5 +1,8 @@
-streamlit>=1.40
-ollama
-filelock
-Pillow
-pytest
+# 실습실 PC에서 검증한 버전으로 고정한다(Python 3.14, 2026-11-26). 옛 버전이 깔리면
+# width="stretch"(Streamlit), preserve_lock_file(filelock), think 인자(ollama)가 없어 시작·오류 분류가 깨진다.
+streamlit==1.67.0
+ollama==0.6.3
+httpx==0.28.1
+filelock==4.3.1
+Pillow==13.0.0
+pytest==9.2.0
