@@ -32,6 +32,7 @@ pbkdf2_iterations = 600000
 min_password_len = 8
 max_failed_attempts = 5
 lockout_sec = 60
+google_login = true              # 구글 로그인 버튼. 연결 정보(.streamlit/secrets.toml)가 없으면 안내만 보임
 
 [avatar]
 assets_dir = "assets/avatars"

@@ -60,9 +60,12 @@ def check_users(data_dir: Path, problems: list[str]) -> set[str]:
         print("- users.csv 없음(아직 가입자 없음)")
         return set()
     header, rows = read_rows(path, problems)
-    check_header(path, header, USER_FIELDS, problems)
+    # google_sub는 구글 로그인(D-29)에 추가된 마지막 열이다. 그 전에 만든 파일(열 없음)도 정상으로 본다(다음 저장 때 추가됨).
+    expected = USER_FIELDS if "google_sub" in header else [f for f in USER_FIELDS if f != "google_sub"]
+    check_header(path, header, expected, problems)
     ids: set[str] = set()
     names: dict[str, int] = defaultdict(int)
+    subs: dict[str, int] = defaultdict(int)
     for r in rows:
         rec = dict(zip(header, r))
         uid, name, pw = rec.get("user_id", ""), rec.get("username", ""), rec.get("password_hash", "")
@@ -72,11 +75,18 @@ def check_users(data_dir: Path, problems: list[str]) -> set[str]:
             problems.append(f"users.csv: user_id 중복 {uid[:8]}…")
         ids.add(uid)
         names[name] += 1
-        if not HASH_RE.fullmatch(pw):
+        sub = rec.get("google_sub", "")
+        if sub:
+            subs[sub] += 1
+            if pw:  # 구글 계정은 비밀번호 없이 만든다
+                problems.append(f"users.csv: 구글 계정 {name}에 password_hash가 있음")
+        elif not HASH_RE.fullmatch(pw):
             problems.append(f"users.csv: {name}의 password_hash가 pbkdf2_sha256$ 형식이 아님")
     for name, count in names.items():
         if count > 1:
             problems.append(f"users.csv: username '{name}' 중복 {count}건")
+    if any(count > 1 for count in subs.values()):
+        problems.append("users.csv: 같은 구글 계정(google_sub)에 연결된 행이 여러 개")
     print(f"- users.csv: 사용자 {len(rows)}명")
     return ids
 

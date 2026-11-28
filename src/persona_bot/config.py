@@ -69,6 +69,7 @@ class AuthConfig:
     min_password_len: int
     max_failed_attempts: int
     lockout_sec: float
+    google_login: bool = False  # 구글 로그인 버튼 표시(D-29). 실제 연결 정보는 .streamlit/secrets.toml
 
 
 @dataclass(frozen=True)
@@ -212,6 +213,8 @@ def parse_config(raw: Mapping[str, Any], base_dir: Path, env: Mapping[str, str])
         min_password_len=_get(s, "auth", "min_password_len", int),
         max_failed_attempts=_get(s, "auth", "max_failed_attempts", int),
         lockout_sec=float(_get(s, "auth", "lockout_sec", (int, float))),
+        # 구글 로그인(D-29)에 추가된 항목: 옛 config.toml에 없으면 꺼진 것으로 본다.
+        google_login=_get(s, "auth", "google_login", bool) if "google_login" in s else False,
     )
     if not MIN_PBKDF2_ITERATIONS <= auth.pbkdf2_iterations <= MAX_PBKDF2_ITERATIONS:
         raise ConfigError(

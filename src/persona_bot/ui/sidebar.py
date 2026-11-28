@@ -1,12 +1,13 @@
-"""사이드바: 사용자명, 모델 상태, 페르소나 수정, 기억 보기·편집·초기화, 대화 기록 초기화, 로그아웃 (기획서 4.3, 9.4)."""
+"""사이드바: 사용자명, 모델 상태, 페르소나 수정, 기억 보기·편집·초기화, 대화 기록 초기화, 비밀번호 변경, 로그아웃 (기획서 4.3, 9.4, 0.1 D-29)."""
 from __future__ import annotations
 
 import streamlit as st
 
+from ..auth import AuthError
 from ..llm import LLMError, user_facing_message
 from ..memory import MemoryFormatError
-from ..storage import StorageLockTimeout
-from . import persona_form
+from ..storage import StorageError, StorageLockTimeout
+from . import login, persona_form
 from .context import AppContext, health_label, model_health
 from .markdown_safe import escape_markdown, neutralize_images
 
@@ -31,7 +32,41 @@ def logout() -> None:
     # 사용자 관련 키를 모두 삭제한다(기획서 7장 7번).
     for key in list(st.session_state.keys()):
         del st.session_state[key]
+    if login.google_identity() is not None:
+        # 구글 쿠키가 남아 있으면 계정 종류와 상관없이 지운다(구글 버튼만 누르고 아이디로 로그인한 경우 포함).
+        # 공용 PC에서 다음 사람이 '계속하기' 한 번으로 남의 구글 계정에 들어오지 않게 한다.
+        st.logout()
     st.rerun()
+
+
+PASSWORD_CHANGE_KEYS = ("pw_current", "pw_new", "pw_confirm")
+
+
+def _password_section(ctx: AppContext, user_id: str) -> None:
+    with st.expander("비밀번호 변경"):
+        if st.session_state.get("google_account"):
+            st.caption("구글로 가입한 계정은 비밀번호가 없어요. 구글 계정에서 관리해 주세요.")
+            return
+        st.caption(f"새 비밀번호: {ctx.cfg.auth.min_password_len}자 이상")
+        with st.form("password_form", clear_on_submit=True):
+            current = st.text_input("현재 비밀번호", type="password", key="pw_current")
+            new = st.text_input("새 비밀번호", type="password", key="pw_new")
+            confirm = st.text_input("새 비밀번호 확인", type="password", key="pw_confirm")
+            submitted = st.form_submit_button("비밀번호 바꾸기", width="stretch")
+        if not submitted:
+            return
+        for key in PASSWORD_CHANGE_KEYS:  # 평문 비밀번호를 세션에 남기지 않는다(D-26)
+            st.session_state.pop(key, None)
+        try:
+            ctx.auth.change_password(user_id, current, new, confirm)
+        except AuthError as exc:
+            st.error(str(exc))
+            return
+        except StorageError as exc:
+            st.error(exc.user_message)
+            return
+        _flash("success", "비밀번호를 바꿨어요. 다음 로그인부터 새 비밀번호를 쓰세요.")
+        st.rerun()
 
 
 def _flash(level: str, text: str) -> None:
@@ -110,7 +145,9 @@ def render(ctx: AppContext) -> None:
     user_id: str = st.session_state["user_id"]
     busy = bool(st.session_state.get("generating", False))
     with st.sidebar:
-        st.markdown(f"**로그인:** `{st.session_state['username']}`")
+        shown = st.session_state.get("google_email") or st.session_state["username"]
+        prefix = "구글 " if st.session_state.get("google_account") else ""
+        st.markdown(f"**{prefix}로그인:** `{shown.replace('`', '')}`")
         status = model_health(ctx)
         st.markdown(f"**모델:** `{ctx.cfg.llm.model}` {health_label(status)}")
         if not status.ok:
@@ -124,6 +161,7 @@ def render(ctx: AppContext) -> None:
             st.rerun()
         _memory_section(ctx, user_id, busy)
         _history_section(ctx, user_id, busy)
+        _password_section(ctx, user_id)
         st.divider()
         if st.button("로그아웃", width="stretch", disabled=busy):
             logout()

@@ -5,4 +5,6 @@ ollama==0.6.3
 httpx==0.28.1
 filelock==4.3.1
 Pillow==13.0.0
+# 구글 로그인(st.login, D-29)에 필요. 로그인 연결 정보는 .streamlit/secrets.toml
+Authlib==1.9.10
 pytest==9.2.0
