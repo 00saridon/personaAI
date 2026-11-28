@@ -5,9 +5,16 @@ import logging
 import re
 import unicodedata
 from dataclasses import dataclass, replace
-from typing import Iterable, Mapping, Sequence
+from typing import Iterable, Mapping, NamedTuple, Sequence
 
-from .config import ANCHOR_EYE_RANGE, ANCHOR_MOUTH_RANGE
+from .config import (
+    ANCHOR_CENTER_RANGE,
+    ANCHOR_EYE_RANGE,
+    ANCHOR_GAP_RANGE,
+    ANCHOR_LEGACY_LAYOUT,
+    ANCHOR_MOUTH_RANGE,
+    ANCHOR_SIZE_RANGE,
+)
 from .paths import Paths, validate_user_id
 from .storage import locked, now_iso, read_csv, rewrite_csv
 
@@ -143,24 +150,56 @@ def validate_personality(traits: Iterable[str]) -> tuple[str, ...]:
     return unique
 
 
-def format_anchor(eye_pct: int, mouth_pct: int, overlay: bool) -> str:
-    return ANCHOR_SEP.join((str(int(eye_pct)), str(int(mouth_pct)), "on" if overlay else "off"))
+class Anchor(NamedTuple):
+    """업로드 이미지 오버레이 위치(기획서 13.2, 0.1 D-24·D-30). 모두 이미지 크기 대비 %."""
+
+    eye: int  # 눈 높이
+    mouth: int  # 입 높이
+    overlay: bool  # 오버레이 켜짐
+    center: int = ANCHOR_LEGACY_LAYOUT[0]  # 얼굴 가로 중심
+    gap: int = ANCHOR_LEGACY_LAYOUT[1]  # 두 눈 중심 사이 거리
+    size: int = ANCHOR_LEGACY_LAYOUT[2]  # 눈꺼풀·입 크기(기본 크기 대비)
 
 
-def parse_anchor(raw: str) -> tuple[int, int, bool] | None:
-    """"38|68|on" → (38, 68, True). 빈 값이면 None(기본값 사용). 형식·범위가 틀리면 PersonaError."""
+def format_anchor(
+    eye_pct: int,
+    mouth_pct: int,
+    overlay: bool,
+    center_pct: int = ANCHOR_LEGACY_LAYOUT[0],
+    gap_pct: int = ANCHOR_LEGACY_LAYOUT[1],
+    size_pct: int = ANCHOR_LEGACY_LAYOUT[2],
+) -> str:
+    """"눈|입|on/off" 또는 가로 배치를 바꿨으면 "눈|입|on/off|가로|간격|크기"."""
+    parts = [str(int(eye_pct)), str(int(mouth_pct)), "on" if overlay else "off"]
+    layout = (int(center_pct), int(gap_pct), int(size_pct))
+    if layout != ANCHOR_LEGACY_LAYOUT:
+        parts += [str(v) for v in layout]
+    return ANCHOR_SEP.join(parts)
+
+
+def _in_range(value: int, bounds: tuple[int, int]) -> bool:
+    return bounds[0] <= value <= bounds[1]
+
+
+def parse_anchor(raw: str) -> Anchor | None:
+    """"38|68|on" → Anchor(38, 68, True, 50, 30, 100). 빈 값이면 None(기본값 사용). 형식·범위가 틀리면 PersonaError."""
     raw = (raw or "").strip()
     if not raw:
         return None
     parts = raw.split(ANCHOR_SEP)
     message = "아바타 오버레이 위치 값이 잘못되었어요."
+    if len(parts) not in (3, 6) or parts[2] not in ANCHOR_SWITCH:
+        raise PersonaError(message)
+    numbers = parts[:2] + parts[3:]
     # ASCII 숫자 1~3자리만 받는다(str.isdigit은 '²' 같은 문자도 참이라 int()에서 ValueError가 남).
-    if len(parts) != 3 or parts[2] not in ANCHOR_SWITCH or not all(_ANCHOR_NUM.fullmatch(p) for p in parts[:2]):
+    if not all(_ANCHOR_NUM.fullmatch(p) for p in numbers):
         raise PersonaError(message)
     eye, mouth = int(parts[0]), int(parts[1])
-    if not (ANCHOR_EYE_RANGE[0] <= eye <= ANCHOR_EYE_RANGE[1] and ANCHOR_MOUTH_RANGE[0] <= mouth <= ANCHOR_MOUTH_RANGE[1]):
+    layout = tuple(int(p) for p in parts[3:]) or ANCHOR_LEGACY_LAYOUT
+    ranges = (ANCHOR_EYE_RANGE, ANCHOR_MOUTH_RANGE, ANCHOR_CENTER_RANGE, ANCHOR_GAP_RANGE, ANCHOR_SIZE_RANGE)
+    if not all(_in_range(v, r) for v, r in zip((eye, mouth, *layout), ranges)):
         raise PersonaError(message)
-    return eye, mouth, ANCHOR_SWITCH[parts[2]]
+    return Anchor(eye, mouth, ANCHOR_SWITCH[parts[2]], *layout)
 
 
 def validate_anchor(raw: str) -> str:

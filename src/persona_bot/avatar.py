@@ -24,7 +24,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .config import AvatarConfig
 from .paths import Paths, validate_user_id
-from .persona import Persona, PersonaError, PersonaStore, parse_anchor
+from .persona import Anchor, Persona, PersonaError, PersonaStore, parse_anchor
 from .storage import StorageLockTimeout, atomic_write_bytes, locked
 
 log = logging.getLogger(__name__)
@@ -106,14 +106,14 @@ AVATAR_CSS = (
     ".pb-avatar.state-error #brow-right{transform:translateY(4px) rotate(-12deg);}"
     ".pb-avatar.state-error svg,.pb-avatar.state-error img{filter:saturate(.7);}"
     # 업로드 이미지 오버레이(13.2): 반투명 눈꺼풀 2개, 입, 생각 중 점
-    ".pb-raster .pb-lid{position:absolute;width:20%;height:9%;border-radius:50%;"
+    # 위치·크기는 _overlay_html이 요소마다 style로 넣는다(가로 위치·간격·크기 조절, D-30).
+    ".pb-raster .pb-lid{position:absolute;border-radius:50%;"
     "background:rgba(45,30,28,.55);transform:scaleY(0);transform-origin:top center;}"
-    ".pb-raster .pb-lid-l{left:25%;}.pb-raster .pb-lid-r{left:55%;}"
     ".pb-raster.state-idle .pb-lid,.pb-raster.state-speaking .pb-lid{animation:pb-lid 9s infinite;}"
     ".pb-raster.state-idle .pb-lid-r,.pb-raster.state-speaking .pb-lid-r{animation-delay:.08s;}"
     f"@keyframes pb-lid{{{_LID}}}"
     ".pb-raster.state-error .pb-lid{transform:scaleY(.45);}"
-    ".pb-raster .pb-mouth{position:absolute;left:41%;width:18%;height:7%;border-radius:50%;"
+    ".pb-raster .pb-mouth{position:absolute;border-radius:50%;"
     "background:rgba(80,20,25,.6);opacity:0;}"
     ".pb-raster.state-speaking .pb-mouth{animation:pb-open .36s steps(1,end) infinite;}"
     ".pb-raster .pb-dots{position:absolute;right:6%;top:6%;display:none;gap:4px;}"
@@ -144,7 +144,7 @@ class AvatarView:
     kind: str
     markup: str  # 정리된 SVG 또는 <img> 태그
     missing_ids: tuple[str, ...] = ()
-    anchor: tuple[int, int, bool] | None = None  # image일 때: (눈 높이 %, 입 높이 %, 오버레이 켜짐)
+    anchor: Anchor | None = None  # image일 때 오버레이 위치(눈·입 높이, 켜짐, 가로 중심·눈 간격·크기)
 
 
 # ── 기본 SVG ─────────────────────────────────────────────────────────
@@ -379,13 +379,13 @@ class AvatarService:
     def has_custom_file(self, user_id: str) -> bool:
         return self._store.read(user_id) is not None
 
-    def resolve_anchor(self, persona: Persona) -> tuple[int, int, bool]:
+    def resolve_anchor(self, persona: Persona) -> Anchor:
         """페르소나의 오버레이 위치. 비어 있거나 잘못됐으면 config.toml 기본 위치·켜짐."""
         try:
             parsed = parse_anchor(persona.avatar_anchor)
         except PersonaError:
             parsed = None
-        return parsed or (self._cfg.overlay_eye_pct, self._cfg.overlay_mouth_pct, True)
+        return parsed or Anchor(self._cfg.overlay_eye_pct, self._cfg.overlay_mouth_pct, True)
 
     def view(self, user_id: str, persona: Persona, *, use_custom: bool | None = None) -> AvatarView:
         """표시할 아바타. avatar=custom인데 파일이 없으면 기본 SVG로 대신한다."""
@@ -413,14 +413,31 @@ def image_tag(png: bytes) -> str:
     return f'<img src="data:image/png;base64,{encoded}" alt="챗봇 아바타">'
 
 
-def _overlay_html(eye_pct: int, mouth_pct: int) -> str:
-    """업로드 이미지 위 오버레이. 위치는 검증된 정수(%)만 넣는다."""
-    lid_top = f"top:{max(0, int(eye_pct) - 4)}%"
-    mouth_top = f"top:{max(0, int(mouth_pct) - 3)}%"
+# 크기 100%일 때 눈꺼풀·입 크기(이미지 너비·높이 대비 %). 5단계 CSS의 고정 크기와 같다.
+LID_W, LID_H = 20.0, 9.0
+MOUTH_W, MOUTH_H = 18.0, 7.0
+
+
+def _box(left: float, top: float, width: float, height: float) -> str:
+    return f"left:{left:.2f}%;top:{max(0.0, top):.2f}%;width:{width:.2f}%;height:{height:.2f}%"
+
+
+def _overlay_html(anchor: Anchor) -> str:
+    """업로드 이미지 위 오버레이. 위치는 검증된 정수(%)로 계산한 숫자만 넣는다.
+
+    눈 높이·입 높이는 각 도형의 '눈동자/입술 선' 기준(위에서 4/9, 3/7 지점)이라 옛 위치와 같게 그려진다.
+    """
+    k = int(anchor.size) / 100
+    lid_w, lid_h, mouth_w, mouth_h = LID_W * k, LID_H * k, MOUTH_W * k, MOUTH_H * k
+    center, half_gap = int(anchor.center), int(anchor.gap) / 2
+    lid_top = int(anchor.eye) - lid_h * 4 / 9
+    left_eye = _box(center - half_gap - lid_w / 2, lid_top, lid_w, lid_h)
+    right_eye = _box(center + half_gap - lid_w / 2, lid_top, lid_w, lid_h)
+    mouth = _box(center - mouth_w / 2, int(anchor.mouth) - mouth_h * 3 / 7, mouth_w, mouth_h)
     return (
-        f'<span class="pb-lid pb-lid-l" style="{lid_top}"></span>'
-        f'<span class="pb-lid pb-lid-r" style="{lid_top}"></span>'
-        f'<span class="pb-mouth" style="{mouth_top}"></span>'
+        f'<span class="pb-lid pb-lid-l" style="{left_eye}"></span>'
+        f'<span class="pb-lid pb-lid-r" style="{right_eye}"></span>'
+        f'<span class="pb-mouth" style="{mouth}"></span>'
         '<span class="pb-dots"><i></i><i></i><i></i></span>'
     )
 
@@ -437,8 +454,8 @@ def render_html(view: AvatarView, state: str = "idle", *, guide: bool = False) -
     inner = view.markup
     if view.kind == "image":
         classes.append("pb-raster")
-        if view.anchor is not None and view.anchor[2]:
-            inner += _overlay_html(view.anchor[0], view.anchor[1])
+        if view.anchor is not None and view.anchor.overlay:
+            inner += _overlay_html(view.anchor)
             if guide:
                 classes.append("pb-guide")
         else:

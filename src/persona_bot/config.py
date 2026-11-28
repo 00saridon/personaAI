@@ -84,6 +84,12 @@ class AvatarConfig:
 # 업로드 이미지 오버레이 위치로 허용하는 범위(이미지 높이 %). 설정 화면 슬라이더 범위와 같다.
 ANCHOR_EYE_RANGE = (15, 70)
 ANCHOR_MOUTH_RANGE = (35, 90)
+# 오버레이 가로 위치·눈 간격·크기(D-30). 이미지 너비 % / 기본 크기 대비 %
+ANCHOR_CENTER_RANGE = (25, 75)
+ANCHOR_GAP_RANGE = (8, 50)
+ANCHOR_SIZE_RANGE = (40, 200)
+# 값이 3개뿐인 옛 avatar_anchor("38|68|on")의 가로 배치. 5단계 CSS의 고정 위치와 같다.
+ANCHOR_LEGACY_LAYOUT = (50, 30, 100)
 
 
 @dataclass(frozen=True)

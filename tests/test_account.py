@@ -226,6 +226,8 @@ def test_ui_password_change_wrong_current(app_config: Path) -> None:
 
 def test_ui_google_not_configured_shows_hint(app_config: Path) -> None:
     at = AppTest.from_file(APP, default_timeout=60)
+    # 내용이 있는 secrets를 주면 실제 .streamlit/secrets.toml 대신 이것만 쓴다(PC에 설정이 있어도 같은 결과).
+    at.secrets["unrelated"] = "x"
     at.run()
     assert not at.exception
     assert any("구글 로그인은 아직 설정되지 않았어요" in c.value for c in at.caption)

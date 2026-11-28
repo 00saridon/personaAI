@@ -9,9 +9,10 @@ from dataclasses import replace
 import streamlit as st
 
 from ..avatar import ALLOWED_EXTENSIONS, AvatarError, render_html, upload_error_message
-from ..config import ANCHOR_EYE_RANGE, ANCHOR_MOUTH_RANGE
+from ..config import ANCHOR_CENTER_RANGE, ANCHOR_EYE_RANGE, ANCHOR_GAP_RANGE, ANCHOR_MOUTH_RANGE, ANCHOR_SIZE_RANGE
 from ..persona import (
     AGE_KO,
+    Anchor,
     DEFAULT_PERSONA,
     GENDER_KO,
     NAME_MAX,
@@ -146,7 +147,8 @@ def _form_anchor(use_custom: bool, current: Persona | None) -> str:
     """저장할 오버레이 위치. 업로드 이미지를 쓸 때만 슬라이더 값을 쓰고, 아니면 저장된 값을 그대로 둔다."""
     if not use_custom:
         return current.avatar_anchor if current else ""
-    return format_anchor(st.session_state["pf_eye"], st.session_state["pf_mouth"], st.session_state["pf_overlay"])
+    return format_anchor(st.session_state["pf_eye"], st.session_state["pf_mouth"], st.session_state["pf_overlay"],
+                         st.session_state["pf_center"], st.session_state["pf_gap"], st.session_state["pf_size"])
 
 
 def _render_avatar_section(ctx: AppContext, user_id: str, current: Persona | None) -> str:
@@ -156,11 +158,11 @@ def _render_avatar_section(ctx: AppContext, user_id: str, current: Persona | Non
     """
     svc = ctx.avatar_service()
     use_custom = (current.avatar if current else st.session_state["pf_avatar"]) == "custom"
-    eye, mouth, overlay = svc.resolve_anchor(current or DEFAULT_PERSONA)
+    saved = svc.resolve_anchor(current or DEFAULT_PERSONA)
     # 오버레이를 끄면 슬라이더가 그려지지 않아 위젯 값이 지워지므로, 저장 전 값은 pf_*_keep에 따로 보관한다.
-    st.session_state.setdefault("pf_eye", st.session_state.get("pf_eye_keep", eye))
-    st.session_state.setdefault("pf_mouth", st.session_state.get("pf_mouth_keep", mouth))
-    st.session_state.setdefault("pf_overlay", overlay)
+    for key, value in _slider_defaults(saved):
+        st.session_state.setdefault(key, st.session_state.get(f"{key}_keep", value))
+    st.session_state.setdefault("pf_overlay", saved.overlay)
     anchor = _form_anchor(use_custom, current)
     preview_persona = replace(
         DEFAULT_PERSONA, gender_expression=st.session_state["pf_gender"], avatar_anchor=anchor if use_custom else ""
@@ -194,15 +196,34 @@ def _render_avatar_section(ctx: AppContext, user_id: str, current: Persona | Non
     return anchor
 
 
+def _slider_defaults(anchor: Anchor) -> tuple[tuple[str, int], ...]:
+    return (
+        ("pf_eye", anchor.eye),
+        ("pf_mouth", anchor.mouth),
+        ("pf_center", anchor.center),
+        ("pf_gap", anchor.gap),
+        ("pf_size", anchor.size),
+    )
+
+
+# (위젯 키, 이름, 범위, 도움말)
+_SLIDERS = (
+    ("pf_eye", "눈 높이(%)", ANCHOR_EYE_RANGE, "위에서부터 눈동자까지의 높이"),
+    ("pf_mouth", "입 높이(%)", ANCHOR_MOUTH_RANGE, "위에서부터 입술 선까지의 높이"),
+    ("pf_center", "얼굴 가로 위치(%)", ANCHOR_CENTER_RANGE, "왼쪽 끝에서 코(얼굴 가운데)까지. 50이 이미지 가운데"),
+    ("pf_gap", "눈 사이 간격(%)", ANCHOR_GAP_RANGE, "두 눈동자 사이 거리. 얼굴이 작게 찍혔으면 줄이세요"),
+    ("pf_size", "눈·입 크기(%)", ANCHOR_SIZE_RANGE, "점선 타원의 크기. 100이 기본"),
+)
+
+
 def _render_overlay_controls() -> None:
-    """업로드 이미지 위 눈꺼풀·입 오버레이 켜기와 위치(기획서 13.2). 저장을 눌러야 반영된다."""
+    """업로드 이미지 위 눈꺼풀·입 오버레이 켜기와 위치·간격·크기(기획서 13.2, D-30). 저장을 눌러야 반영된다."""
     st.toggle("눈 깜빡임·입 움직임 오버레이", key="pf_overlay", help="끄면 이미지 전체가 천천히 숨 쉬듯 움직여요.")
     if st.session_state["pf_overlay"]:
-        st.slider("눈 높이(%)", ANCHOR_EYE_RANGE[0], ANCHOR_EYE_RANGE[1], key="pf_eye")
-        st.slider("입 높이(%)", ANCHOR_MOUTH_RANGE[0], ANCHOR_MOUTH_RANGE[1], key="pf_mouth")
-        st.session_state["pf_eye_keep"] = st.session_state["pf_eye"]
-        st.session_state["pf_mouth_keep"] = st.session_state["pf_mouth"]
-        st.caption("미리보기의 점선을 이미지 속 눈과 입에 맞춰 주세요. 저장을 눌러야 반영돼요.")
+        st.caption("미리보기의 점선을 이미지 속 눈과 입에 맞춰 주세요. 높이 → 가로 위치 → 간격 → 크기 순서로 맞추면 쉬워요. 저장을 눌러야 반영돼요.")
+        for key, label, (low, high), help_text in _SLIDERS:
+            st.slider(label, low, high, key=key, help=help_text)
+            st.session_state[f"{key}_keep"] = st.session_state[key]
 
 
 def _apply_upload(ctx: AppContext, user_id: str, uploaded) -> None:  # type: ignore[no-untyped-def]

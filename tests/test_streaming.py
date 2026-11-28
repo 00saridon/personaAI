@@ -28,6 +28,7 @@ from persona_bot.llm import FakeLLM, LLMError, OllamaClient, StreamCleaner
 from persona_bot.paths import Paths
 from persona_bot.persona import (
     PERSONA_FIELDS,
+    Anchor,
     PersonaError,
     PersonaStore,
     format_anchor,
@@ -591,8 +592,8 @@ def _png(size: tuple[int, int] = (16, 16)) -> bytes:
     return buf.getvalue()
 
 
-def _image_view(anchor: tuple[int, int, bool] | None) -> AvatarView:
-    return AvatarView(kind="image", markup=image_tag(_png()), anchor=anchor)
+def _image_view(anchor: tuple[int, ...] | None) -> AvatarView:
+    return AvatarView(kind="image", markup=image_tag(_png()), anchor=Anchor(*anchor) if anchor else None)
 
 
 _ON_ATTR = re.compile(r"\son[a-z]+\s*=", re.I)
@@ -640,9 +641,9 @@ def test_render_html_unknown_state(bad: str) -> None:
 
 def test_render_html_overlay_on_positions() -> None:
     html = render_html(_image_view((40, 70, True)), "speaking")
-    assert html.count('class="pb-lid pb-lid-l" style="top:36%"') == 1
-    assert html.count('class="pb-lid pb-lid-r" style="top:36%"') == 1
-    assert 'class="pb-mouth" style="top:67%"' in html
+    assert html.count('class="pb-lid pb-lid-l" style="left:25.00%;top:36.00%;width:20.00%;height:9.00%"') == 1
+    assert html.count('class="pb-lid pb-lid-r" style="left:55.00%;top:36.00%;width:20.00%;height:9.00%"') == 1
+    assert 'class="pb-mouth" style="left:41.00%;top:67.00%;width:18.00%;height:7.00%"' in html
     assert _classes(html) == "pb-avatar state-speaking pb-raster"
 
 
@@ -707,9 +708,9 @@ def _persona(anchor: str = "", avatar: str = "custom"):  # type: ignore[no-untyp
 
 
 def test_resolve_anchor_default_saved_invalid(cfg, svc: AvatarService) -> None:  # type: ignore[no-untyped-def]
-    default = (cfg.avatar.overlay_eye_pct, cfg.avatar.overlay_mouth_pct, True)
+    default = Anchor(cfg.avatar.overlay_eye_pct, cfg.avatar.overlay_mouth_pct, True)
     assert svc.resolve_anchor(_persona("")) == default
-    assert svc.resolve_anchor(_persona("50|80|off")) == (50, 80, False)
+    assert svc.resolve_anchor(_persona("50|80|off")) == Anchor(50, 80, False)
     for bad in ("99|68|on", "abc", "38|68", "38|68|yes", "-1|68|on"):
         assert svc.resolve_anchor(_persona(bad)) == default
 
@@ -717,7 +718,7 @@ def test_resolve_anchor_default_saved_invalid(cfg, svc: AvatarService) -> None: 
 def test_resolve_anchor_uses_config_default(cfg, paths) -> None:  # type: ignore[no-untyped-def]
     c = dataclasses.replace(cfg, avatar=dataclasses.replace(cfg.avatar, overlay_eye_pct=20, overlay_mouth_pct=40))
     s = make_service(c.avatar, paths, c.storage.lock_timeout_sec)
-    assert s.resolve_anchor(_persona("")) == (20, 40, True)
+    assert s.resolve_anchor(_persona("")) == Anchor(20, 40, True)
 
 
 def test_view_carries_anchor_for_image(cfg, paths, svc: AvatarService) -> None:  # type: ignore[no-untyped-def]
@@ -728,8 +729,8 @@ def test_view_carries_anchor_for_image(cfg, paths, svc: AvatarService) -> None: 
     p = store.get(uid)
     assert p is not None and p.avatar == "custom" and p.avatar_anchor == "45|75|on"
     view = svc.view(uid, p)
-    assert view.kind == "image" and view.anchor == (45, 75, True)
-    assert 'style="top:41%"' in render_html(view, "idle")
+    assert view.kind == "image" and view.anchor == Anchor(45, 75, True)
+    assert 'style="left:25.00%;top:41.00%;width:20.00%;height:9.00%"' in render_html(view, "idle")
     # SVG 보기에는 anchor가 없음
     assert svc.view(uid, p, use_custom=False).anchor is None
 
@@ -741,9 +742,39 @@ def test_anchor_format_and_parse() -> None:
     assert format_anchor(38, 68, True) == "38|68|on"
     assert format_anchor(15, 90, False) == "15|90|off"
     assert parse_anchor("") is None and parse_anchor("   ") is None
-    assert parse_anchor("38|68|on") == (38, 68, True)
-    assert parse_anchor(" 15|35|off ") == (15, 35, False)
-    assert parse_anchor("70|90|on") == (70, 90, True)
+    assert parse_anchor("38|68|on") == Anchor(38, 68, True)
+    assert parse_anchor(" 15|35|off ") == Anchor(15, 35, False)
+    assert parse_anchor("70|90|on") == Anchor(70, 90, True)
+
+
+def test_anchor_layout_format_and_parse() -> None:
+    """가로 위치·눈 간격·크기(D-30). 기본 배치면 옛 3칸 형식 그대로 저장한다."""
+    assert format_anchor(38, 68, True, 50, 30, 100) == "38|68|on"
+    assert format_anchor(31, 66, True, 50, 18, 70) == "31|66|on|50|18|70"
+    assert parse_anchor("31|66|on|50|18|70") == Anchor(31, 66, True, 50, 18, 70)
+    assert validate_anchor("31|66|on|050|18|070") == "31|66|on|50|18|70"
+    assert validate_anchor("38|68|on|50|30|100") == "38|68|on"
+
+
+@pytest.mark.parametrize(
+    "bad", ["38|68|on|24|30|100", "38|68|on|76|30|100", "38|68|on|50|7|100", "38|68|on|50|51|100",
+            "38|68|on|50|30|39", "38|68|on|50|30|201", "38|68|on|50|30", "38|68|on|50|30|100|1", "38|68|on|a|30|100"],
+)
+def test_anchor_layout_invalid(bad: str) -> None:
+    with pytest.raises(PersonaError):
+        parse_anchor(bad)
+
+
+def test_overlay_layout_geometry() -> None:
+    """얼굴 가운데 50, 눈 간격 18, 크기 50% → 눈꺼풀 폭 10%, 중심 41%·59%, 입 폭 9%."""
+    html = render_html(_image_view((31, 66, True, 50, 18, 50)), "idle")
+    assert 'class="pb-lid pb-lid-l" style="left:36.00%;top:29.00%;width:10.00%;height:4.50%"' in html
+    assert 'class="pb-lid pb-lid-r" style="left:54.00%;top:29.00%;width:10.00%;height:4.50%"' in html
+    assert 'class="pb-mouth" style="left:45.50%;top:64.50%;width:9.00%;height:3.50%"' in html
+    # 옛 3칸 값은 5단계와 같은 자리에 그린다
+    legacy = render_html(_image_view((38, 68, True)), "idle")
+    assert 'style="left:25.00%;top:34.00%;width:20.00%;height:9.00%"' in legacy
+    assert 'style="left:41.00%;top:65.00%;width:18.00%;height:7.00%"' in legacy
 
 
 def test_anchor_normalized() -> None:
@@ -769,7 +800,7 @@ def test_anchor_invalid(bad: str) -> None:
 
 def test_anchor_surrounding_whitespace_is_trimmed() -> None:
     # 앞뒤 공백·줄바꿈은 strip으로 정리된다(값 자체는 올바름)
-    assert parse_anchor("38|68|on\n") == (38, 68, True)
+    assert parse_anchor("38|68|on\n") == Anchor(38, 68, True)
 
 
 @pytest.mark.parametrize("bad", ["²|68|on", "1" * 5000 + "|68|on", "0038|68|on"])
@@ -791,7 +822,7 @@ def test_bad_digit_anchor_row_reads_default(paths, bad: str) -> None:  # type: i
     got = PersonaStore(paths, 5).get(uid)
     assert got is not None and got.bot_name == "하람" and got.avatar_anchor == ""
     s = make_service(load_config(ROOT / "config.toml", env={}).avatar, paths, 5)
-    assert s.resolve_anchor(dataclasses.replace(got, avatar_anchor=bad)) == (38, 68, True)
+    assert s.resolve_anchor(dataclasses.replace(got, avatar_anchor=bad)) == Anchor(38, 68, True)
 
     problems: list[str] = []
     check_data.check_personas(paths.data_dir, {uid}, problems)
@@ -1077,7 +1108,7 @@ def test_ui_overlay_controls_saved(ui_config: Path) -> None:
     c = load_config(ui_config)
     make_service(c.avatar, Paths(c.storage.data_dir), 5).upload(uid, "me.png", _png((128, 128)))
     at.run()
-    assert 'class="pb-lid pb-lid-l" style="top:34%"' in _left_avatar(at)  # 기본 위치(38-4)로 오버레이
+    assert 'class="pb-lid pb-lid-l" style="left:25.00%;top:34.00%;width:20.00%;height:9.00%"' in _left_avatar(at)  # 기본 위치(38-4)로 오버레이
     _button(at, "페르소나 수정", sidebar=True).click().run()
     assert not at.exception
     assert at.toggle(key="pf_overlay").value is True
@@ -1088,13 +1119,13 @@ def test_ui_overlay_controls_saved(ui_config: Path) -> None:
     at.slider(key="pf_eye").set_value(45).run()
     at.slider(key="pf_mouth").set_value(80).run()
     preview = [m.value for m in at.markdown if "pb-avatar" in m.value]
-    assert len(preview) == 1 and "pb-guide" in _classes(preview[0]) and 'style="top:41%"' in preview[0]
+    assert len(preview) == 1 and "pb-guide" in _classes(preview[0]) and 'style="left:25.00%;top:41.00%;width:20.00%;height:9.00%"' in preview[0]
     assert _personas_rows(ui_config)[uid]["avatar_anchor"] == ""  # 저장 전에는 반영 안 됨
     _button(at, "저장").click().run()
     assert not at.exception
     assert _personas_rows(ui_config)[uid]["avatar_anchor"] == "45|80|on"
     main = _left_avatar(at)
-    assert 'style="top:41%"' in main and 'style="top:77%"' in main and "pb-guide" not in _classes(main)
+    assert 'style="left:25.00%;top:41.00%;width:20.00%;height:9.00%"' in main and 'style="left:41.00%;top:77.00%;width:18.00%;height:7.00%"' in main and "pb-guide" not in _classes(main)
 
     _button(at, "페르소나 수정", sidebar=True).click().run()
     assert at.slider(key="pf_eye").value == 45
@@ -1106,6 +1137,27 @@ def test_ui_overlay_controls_saved(ui_config: Path) -> None:
     assert _personas_rows(ui_config)[uid]["avatar_anchor"] == "45|80|off"
     main = _left_avatar(at)
     assert "pb-no-overlay" in _classes(main) and 'class="pb-lid' not in main
+
+
+def test_ui_overlay_layout_sliders_saved(ui_config: Path) -> None:
+    """가로 위치·눈 간격·크기 슬라이더(D-30)도 미리보기와 저장에 반영된다."""
+    at = _chat_ready("stream08")
+    uid = at.session_state["user_id"]
+    c = load_config(ui_config)
+    make_service(c.avatar, Paths(c.storage.data_dir), 5).upload(uid, "me.png", _png((128, 128)))
+    at.run()
+    _button(at, "페르소나 수정", sidebar=True).click().run()
+    assert (at.slider(key="pf_center").value, at.slider(key="pf_gap").value, at.slider(key="pf_size").value) == (50, 30, 100)
+    at.slider(key="pf_gap").set_value(18).run()
+    at.slider(key="pf_size").set_value(50).run()
+    at.slider(key="pf_center").set_value(52).run()
+    preview = [m.value for m in at.markdown if "pb-avatar" in m.value][0]
+    assert 'class="pb-lid pb-lid-l" style="left:38.00%;top:36.00%;width:10.00%;height:4.50%"' in preview
+    _button(at, "저장").click().run()
+    assert not at.exception
+    assert _personas_rows(ui_config)[uid]["avatar_anchor"] == "38|68|on|52|18|50"
+    _button(at, "페르소나 수정", sidebar=True).click().run()
+    assert at.slider(key="pf_gap").value == 18 and at.slider(key="pf_size").value == 50
 
 
 def test_ui_overlay_toggle_keeps_unsaved_slider_values(ui_config: Path) -> None:
