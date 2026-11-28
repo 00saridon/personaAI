@@ -5,6 +5,7 @@
 - 화면: Streamlit(웹 브라우저)
 - 언어 모델: 내 PC의 Ollama(`qwen3.5:4b`, 사양이 낮으면 `qwen3.5:2b`)
 - 저장: `data/` 폴더의 CSV 파일과 사용자별 `memory.md`. 인터넷 유료 API나 데이터베이스를 쓰지 않습니다.
+- 소스 코드: https://github.com/00saridon/personaAI
 
 > 아래 명령은 Windows PowerShell 기준입니다. macOS·Linux는 `.venv\Scripts\...`를 `.venv/bin/...`으로 바꿔 입력하세요.
 
@@ -21,10 +22,11 @@
 
 ## 2. 설치
 
-프로젝트 폴더에서 한 번만 실행합니다.
+코드를 내려받고 프로젝트 폴더에서 한 번만 실행합니다(Git이 없으면 GitHub 페이지의 **Code → Download ZIP**으로 받아 압축을 풀어도 됩니다).
 
 ```powershell
-cd persona_agent
+git clone https://github.com/00saridon/personaAI.git
+cd personaAI
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
